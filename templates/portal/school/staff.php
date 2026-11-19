@@ -336,6 +336,7 @@ $educbt_body = static function () use ( $flash, $staff, $classes, $subjects, $se
         </template>
 
         <script>
+<?php echo file_get_contents( EDUCBT_PRO_DIR . 'assets/js/educbt-duty-groups.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- our own static file, tested by tools/test-duty-grouping.js ?>
         function educbtPreviewPhoto(input) {
             var previewWrap = document.getElementById('photo-preview');
             var previewImg = document.getElementById('photo-preview-img');
@@ -371,6 +372,7 @@ $educbt_body = static function () use ( $flash, $staff, $classes, $subjects, $se
         ?>;
 
         var educbtRowIndex = 0;
+        var educbtPrefillCounter = 0;   // names the rows a prefill spawns; separate from the counter that names form fields
 
         function educbtAddRow() {
             var tpl = document.getElementById('assign-row-template').innerHTML;
@@ -406,29 +408,61 @@ $educbt_body = static function () use ( $flash, $staff, $classes, $subjects, $se
                 });
             });
 
+            // Rows this one made for the same teacher last time are removed, so choosing again never piles up copies.
+            document.querySelectorAll('.assign-row[data-spawned-by="' + row.getAttribute('data-row-id') + '"]').forEach(function(r) { r.remove(); });
+
             var existing = staffId ? educbtExistingAssignments[staffId] : null;
             if (!existing) { if (noteEl) noteEl.style.display = 'none'; return; }
 
             var assignmentType = document.getElementById('bulk_type').value;
-            var classChipSelect = row.querySelector('.assign-row__classes .chip-select');
-            var subjectChipSelect = row.querySelector('.assign-row__subjects .chip-select');
-            var classIds = [];
-            var subjectIds = [];
 
             if (assignmentType === 'class_teacher') {
-                classIds = existing.class_teacher.slice();
-            } else {
-                Object.keys(existing.subjects).forEach(function(sid) {
-                    subjectIds.push(sid);
-                    existing.subjects[sid].forEach(function(cid) { if (classIds.indexOf(cid) === -1) classIds.push(cid); });
+                existing.class_teacher.forEach(function(cid) {
+                    educbtSelectOption(row.querySelector('.assign-row__classes .chip-select'), '.chip-select__option--arm[data-value="' + cid + '"]');
                 });
+                if (noteEl && existing.class_teacher.length) {
+                    noteEl.textContent = 'Already class teacher of ' + existing.class_teacher.length + ' class(es). Saving adds to this.';
+                    noteEl.style.display = 'block';
+                }
+                return;
             }
 
-            classIds.forEach(function(cid) { educbtSelectOption(classChipSelect, '.chip-select__option--arm[data-value="' + cid + '"]'); });
-            subjectIds.forEach(function(sid) { educbtSelectOption(subjectChipSelect, '.chip-select__option[data-value="' + sid + '"]'); });
+            /* A row means "every subject here, in every class here". A teacher who takes Subject A in SS1 to SS3 and Subject B in SS1 only must
+               therefore come back as TWO rows. One merged row would, on saving, quietly give them Subject B in SS2 and SS3 as well. */
+            var groups = window.EduCBTDuties.groupDuties(existing.subjects);
+            if (!groups.length) { if (noteEl) noteEl.style.display = 'none'; return; }
 
-            if (noteEl && (classIds.length || subjectIds.length)) {
-                noteEl.textContent = 'Already holds ' + subjectIds.length + ' subject(s) in ' + classIds.length + ' class(es). Saving adds to this; use Remove in the staff list to take a duty away.';
+            var fillRow = function(target, group) {
+                var classChips = target.querySelector('.assign-row__classes .chip-select');
+                var subjectChips = target.querySelector('.assign-row__subjects .chip-select');
+                group.classes.forEach(function(cid) { educbtSelectOption(classChips, '.chip-select__option--arm[data-value="' + cid + '"]'); });
+                group.subjects.forEach(function(sid) { educbtSelectOption(subjectChips, '.chip-select__option[data-value="' + sid + '"]'); });
+            };
+
+            var rowId = row.getAttribute('data-row-id');
+            if (!rowId) { rowId = 'p' + (educbtPrefillCounter++); row.setAttribute('data-row-id', rowId); }
+            var anchor = row;
+
+            groups.forEach(function(group, i) {
+                var target = row;
+                if (i > 0) {
+                    educbtAddRow();
+                    var all = document.querySelectorAll('#assign-rows .assign-row');
+                    target = all[all.length - 1];
+                    target.setAttribute('data-spawned-by', rowId);
+                    var sel = target.querySelector('select[name$="[staff_id]"]');
+                    if (sel) { sel.value = String(staffId); }
+                    anchor.parentNode.insertBefore(target, anchor.nextSibling);   // keep this teacher's rows together
+                    anchor = target;
+                    var spawnedNote = target.querySelector('.assign-row__prefill-note');
+                    if (spawnedNote) { spawnedNote.style.display = 'none'; }
+                }
+                fillRow(target, group);
+            });
+
+            if (noteEl) {
+                var n = 0; groups.forEach(function(g) { n += g.subjects.length * g.classes.length; });
+                noteEl.textContent = 'Already holds ' + n + ' duty(ies)' + (groups.length > 1 ? ', shown as ' + groups.length + ' rows so each subject keeps only its own classes' : '') + '. Saving adds to this; use Remove in the staff list to take a duty away.';
                 noteEl.style.display = 'block';
             }
         }

@@ -39,6 +39,7 @@ final class FromSaas {
     private const DONE = [
         'academic_sessions', 'terms', 'class_levels', 'departments', 'classes', 'subjects', 'users', 'staff', 'students', 'guardians',
         'guardian_student', 'enrollments', 'student_subjects', 'staff_assignments',
+        'assessment_scores', 'subject_results', 'term_summaries',
     ];
 
     /** The widest text each plugin column holds. A longer value is trimmed ONLY here, and every trim is reported by name. */
@@ -353,6 +354,9 @@ final class FromSaas {
             $notes[] = 'The plugin ties each teaching duty to a session; the platform does not, so each was placed in the current session.';
         }
 
+        // ── Results: components and scale from the school's settings, then scores, subject results and term results
+        self::results( $doc, $rows, $out, $notes );
+
         foreach ( self::EMPTY_TEXT as $table => $columns ) {
             foreach ( $out[ $table ] as $i => $row ) {
                 foreach ( $columns as $col ) {
@@ -385,6 +389,141 @@ final class FromSaas {
             'credentials' => $report['passwords_carried'] > 0 ? Format::CREDENTIALS_HASHES : Format::CREDENTIALS_NONE,
             'report'      => $report + [ 'notes' => array_values( array_unique( $notes ) ), 'not_translated_yet' => $skipped ],
         ];
+    }
+
+    /** SaaS result state -> the plugin's subject_results.status. The plugin only ever publishes the TERM row; subject rows stay compiled. */
+    private const RESULT_STATE = [ 'draft' => 'draft', 'compiled' => 'compiled', 'reviewed' => 'compiled', 'published' => 'compiled', 'locked' => 'compiled' ];
+
+    /** SaaS term-summary status -> the plugin's term_results.status (draft, submitted, compiled, approved, published). */
+    private const SUMMARY_STATE = [ 'draft' => 'draft', 'submitted' => 'submitted', 'compiled' => 'compiled', 'approved' => 'approved', 'reviewed' => 'approved', 'published' => 'published', 'locked' => 'published' ];
+
+    /**
+     * Scores and results. Nothing here invents a grade: the plugin stores an empty grade and works it out from the school's default scale when it
+     * shows a result, so what travels is the scores, the totals and the school's scale. A score whose component the school no longer lists is
+     * kept under a component made for it (inactive), never dropped.
+     *
+     * @param array<string,mixed> $doc
+     * @param array<string,mixed> $out
+     * @param array<int,string>   $notes
+     */
+    private static function results( array $doc, callable $rows, array &$out, array &$notes ): void {
+        $settings = (array) ( $doc['school']['settings'] ?? [] );
+        $out['assessment_components'] = [];
+        $out['assessment_scores']     = [];
+        $out['subject_results']       = [];
+        $out['term_results']          = [];
+        $out['grading_scales']        = [];
+        $out['grade_bands']           = [];
+
+        // ── components (by the platform's key, which the scores carry)
+        $byKey = [];
+        foreach ( array_values( (array) ( $settings['assessmentComponents'] ?? [] ) ) as $i => $c ) {
+            $c = (array) $c;
+            $k = self::s( $c['key'] ?? null );
+            if ( $k === null || isset( $byKey[ $k ] ) ) {
+                continue;
+            }
+            $byKey[ $k ] = count( $out['assessment_components'] ) + 1;
+            $out['assessment_components'][] = [ 'id' => $byKey[ $k ], 'school_id' => 0, 'name' => self::s( $c['label'] ?? null ) ?? $k, 'code' => strtoupper( substr( $k, 0, 30 ) ),
+                'max_score' => round( (float) ( $c['maxScore'] ?? 0 ), 2 ), 'is_exam' => self::b( $c['isExam'] ?? false ) ? 1 : 0, 'sort_order' => $i, 'status' => 'active' ];
+        }
+
+        // ── the school's grading scale becomes the plugin's default scale
+        $scale = (array) ( $settings['gradingScale'] ?? [] );
+        $bands = array_values( array_filter( (array) ( $scale['bands'] ?? [] ), 'is_array' ) );
+        if ( $bands ) {
+            usort( $bands, static fn ( $a, $b ): int => (float) ( $b['min'] ?? 0 ) <=> (float) ( $a['min'] ?? 0 ) );
+            $out['grading_scales'][] = [ 'id' => 1, 'school_id' => 0, 'name' => self::s( $scale['name'] ?? null ) ?? 'School grading scale', 'code' => strtoupper( substr( preg_replace( '/[^A-Za-z0-9]/', '', (string) ( $scale['id'] ?? 'SCALE' ) ) ?: 'SCALE', 0, 30 ) ),
+                'applies_to_stage' => 'both', 'is_default' => 1 ];
+            $upper = 100.0;
+            foreach ( $bands as $i => $b ) {
+                $min = (float) ( $b['min'] ?? 0 );
+                $out['grade_bands'][] = [ 'id' => $i + 1, 'scale_id' => 1, 'grade' => (string) ( $b['grade'] ?? '' ), 'min_score' => $min, 'max_score' => $upper, 'remark' => (string) ( $b['remark'] ?? '' ),
+                    'is_pass' => ( $b['pass'] ?? true ) ? 1 : 0, 'sort_order' => $i ];
+                $upper = $min - 0.01;
+            }
+        }
+
+        $sessions = array_column( $out['academic_sessions'] ?? [], 'id' );
+        $terms    = array_column( $out['terms'] ?? [], 'id' );
+        $students = array_column( $out['students'] ?? [], 'id' );
+        $subjects = array_column( $out['subjects_v2'] ?? [], 'id' );
+
+        // the class a student sat in, by session (the platform's result rows carry none)
+        $classOf = [];
+        foreach ( $out['enrollments'] ?? [] as $e ) {
+            $classOf[ (int) $e['student_id'] ][ (int) $e['session_id'] ] = (int) $e['class_id'];
+        }
+        $inFile = static fn ( $v, array $list ): bool => in_array( (int) $v, $list, true );
+
+        $dropped = 0;
+        foreach ( $rows( 'assessment_scores' ) as $r ) {
+            $cls = $classOf[ (int) $r['student_id'] ][ (int) $r['session_id'] ] ?? null;
+            if ( ! $inFile( $r['student_id'], $students ) || ! $inFile( $r['subject_id'], $subjects ) || ! $inFile( $r['session_id'], $sessions ) || ! $inFile( $r['term_id'], $terms ) || $cls === null ) {
+                $dropped++;
+                continue;
+            }
+            $k = (string) ( $r['component_key'] ?? '' );
+            if ( ! isset( $byKey[ $k ] ) ) {   // a component the school no longer lists: keep the scores under an inactive one
+                $byKey[ $k ] = count( $out['assessment_components'] ) + 1;
+                $out['assessment_components'][] = [ 'id' => $byKey[ $k ], 'school_id' => 0, 'name' => $k . ' (no longer used)', 'code' => strtoupper( substr( $k, 0, 30 ) ),
+                    'max_score' => round( (float) ( $r['max_score'] ?? 0 ), 2 ), 'is_exam' => 0, 'sort_order' => 99, 'status' => 'inactive' ];
+                $notes[] = "Scores were found for a component ('$k') that the school no longer lists; they were kept under an inactive component.";
+            }
+            $out['assessment_scores'][] = [ 'id' => (int) $r['id'], 'school_id' => 0, 'student_id' => (int) $r['student_id'], 'subject_id' => (int) $r['subject_id'], 'class_id' => $cls,
+                'session_id' => (int) $r['session_id'], 'term_id' => (int) $r['term_id'], 'component_id' => $byKey[ $k ], 'score' => round( (float) $r['score'], 2 ), 'max_score' => round( (float) $r['max_score'], 2 ),
+                'source' => 'manual', 'attempt_id' => null, 'entered_by' => null, 'created_at' => self::d( $r['updated_at'] ?? null ), 'updated_at' => self::d( $r['updated_at'] ?? null ) ];
+        }
+        if ( $dropped ) {
+            $notes[] = "$dropped score(s) pointed at a student, subject, term or class that is not in the file and were left out.";
+        }
+
+        // ── compiled subject results. Class average, highest and lowest are worked out per subject and term from the file itself.
+        $cohort = [];
+        foreach ( $rows( 'subject_results' ) as $r ) {
+            $cohort[ (int) $r['subject_id'] . '|' . (int) $r['term_id'] ][] = (float) $r['total'];
+        }
+        $summaryState = [];
+        foreach ( $rows( 'term_summaries' ) as $r ) {
+            $summaryState[ (int) $r['student_id'] . '|' . (int) $r['term_id'] ] = (string) ( $r['status'] ?? 'draft' );
+        }
+        $dropped = 0;
+        foreach ( $rows( 'subject_results' ) as $r ) {
+            $cls = $classOf[ (int) $r['student_id'] ][ (int) $r['session_id'] ] ?? null;
+            if ( ! $inFile( $r['student_id'], $students ) || ! $inFile( $r['subject_id'], $subjects ) || ! $inFile( $r['session_id'], $sessions ) || ! $inFile( $r['term_id'], $terms ) || $cls === null ) {
+                $dropped++;
+                continue;
+            }
+            $all = $cohort[ (int) $r['subject_id'] . '|' . (int) $r['term_id'] ] ?: [ 0.0 ];
+            $out['subject_results'][] = [ 'id' => (int) $r['id'], 'school_id' => 0, 'student_id' => (int) $r['student_id'], 'subject_id' => (int) $r['subject_id'], 'class_id' => $cls,
+                'session_id' => (int) $r['session_id'], 'term_id' => (int) $r['term_id'], 'ca_total' => round( (float) $r['ca_total'], 2 ), 'exam_total' => round( (float) $r['exam_total'], 2 ),
+                'total' => round( (float) $r['total'], 2 ), 'grade' => '', 'remark' => '', 'subject_position' => (int) ( $r['subject_position'] ?? 0 ),
+                'class_average' => round( array_sum( $all ) / count( $all ), 2 ), 'highest_in_class' => round( max( $all ), 2 ), 'lowest_in_class' => round( min( $all ), 2 ),
+                'teacher_remark' => '', 'status' => self::RESULT_STATE[ (string) ( $r['state'] ?? 'compiled' ) ] ?? 'compiled', 'computed_at' => self::d( $r['compiled_at'] ?? null ) ];
+        }
+        if ( $dropped ) {
+            $notes[] = "$dropped compiled subject result(s) pointed at something not in the file and were left out.";
+        }
+
+        // ── term results: remarks, attendance and the approval trail
+        $dropped = 0;
+        foreach ( $rows( 'term_summaries' ) as $r ) {
+            $cls = $classOf[ (int) $r['student_id'] ][ (int) $r['session_id'] ] ?? ( isset( $r['class_id'] ) ? (int) $r['class_id'] : null );
+            if ( ! $inFile( $r['student_id'], $students ) || ! $inFile( $r['session_id'], $sessions ) || ! $inFile( $r['term_id'], $terms ) || $cls === null ) {
+                $dropped++;
+                continue;
+            }
+            $out['term_results'][] = [ 'id' => (int) $r['id'], 'school_id' => 0, 'student_id' => (int) $r['student_id'], 'class_id' => $cls, 'session_id' => (int) $r['session_id'], 'term_id' => (int) $r['term_id'],
+                'subjects_offered' => (int) ( $r['subjects_offered'] ?? 0 ), 'total_score' => round( (float) ( $r['total_score'] ?? 0 ), 2 ), 'average_score' => round( (float) ( $r['average_score'] ?? 0 ), 2 ),
+                'class_position' => (int) ( $r['class_position'] ?? 0 ), 'class_size' => (int) ( $r['class_size'] ?? 0 ),
+                'class_teacher_remark' => (string) ( $r['class_teacher_remark'] ?? '' ), 'principal_remark' => (string) ( $r['principal_remark'] ?? '' ),
+                'days_present' => (int) ( $r['days_present'] ?? 0 ), 'days_total' => (int) ( $r['days_total'] ?? 0 ),
+                'status' => self::SUMMARY_STATE[ (string) ( $r['status'] ?? 'draft' ) ] ?? 'draft', 'submitted_by' => null, 'submitted_at' => self::d( $r['submitted_at'] ?? null ),
+                'approved_by' => null, 'approved_at' => self::d( $r['approved_at'] ?? null ), 'published_at' => self::d( $r['published_at'] ?? null ) ];
+        }
+        if ( $dropped ) {
+            $notes[] = "$dropped term summary row(s) pointed at something not in the file and were left out.";
+        }
     }
 
     /** What WordPress itself would keep of a login: it drops slashes and anything it cannot store. The name is never empty. */
