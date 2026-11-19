@@ -12,10 +12,12 @@ function ok( $name, $cond, $extra = '' ) { global $pass, $fail; if ( $cond ) { $
 use EduCBTPro\Admin\SchoolBackupController as C;
 
 // accounts for each kind of school person (created once, removed at the end)
+// The school these checks run against is whichever one exists, so the suite never depends on a particular database.
+$SCHOOL = $GLOBALS['wpdb']->get_row( "SELECT id, school_code FROM {$GLOBALS['wpdb']->prefix}educbt_schools ORDER BY id LIMIT 1", ARRAY_A ); $SID = (int) $SCHOOL['id']; $SCODE = (string) $SCHOOL['school_code'];
 $made = []; $acct = function ( $login, $role ) use ( &$made ) {
     $u = get_user_by( 'login', $login );
     if ( ! $u ) { $id = wp_create_user( $login, wp_generate_password(), "$login@example.test" ); $u = get_user_by( 'id', $id ); $made[] = $id; }
-    $u->set_role( $role ); update_user_meta( $u->ID, '_educbt_school_id', 1 ); return $u->ID;
+    $u->set_role( $role ); update_user_meta( $u->ID, '_educbt_school_id', $SID ); return $u->ID;
 };
 $ids = [ 'school administrator' => $acct( 'bkt_schooladmin', 'educbt_school_administrator' ), 'principal' => $acct( 'bkt_principal', 'educbt_principal' ),
          'platform-data role'   => $acct( 'bkt_platform', 'educbt_platform_admin' ), 'teacher' => $acct( 'bkt_teacher', 'educbt_teacher' ),
@@ -36,7 +38,7 @@ $page = function ( $uid ) { wp_set_current_user( $uid );
     ob_start(); try { ( new C() )->render_page(); $out = ob_get_clean(); } catch ( \RuntimeException $e ) { ob_end_clean(); $out = 'DIE'; } remove_all_filters( 'wp_die_handler' ); return $out; };
 $html = $page( $admin );
 ok( 'the administrator gets the page, with a table of schools to choose from', strpos( $html, 'Download backup' ) !== false && strpos( $html, 'type="radio"' ) !== false );
-ok( 'the list names the school and shows its code and people counts', strpos( $html, 'DSS001' ) !== false && preg_match( '#<td>\d+</td>\s*<td>\d+</td>#', $html ) );
+ok( 'the list names the school and shows its code and people counts', strpos( $html, $SCODE ) !== false && preg_match( '#<td>\d+</td>\s*<td>\d+</td>#', $html ) );
 ok( 'passwords are NOT pre-ticked on the page', ! preg_match( '/name="keep_passwords"[^>]*checked/', $html ) );
 foreach ( $ids as $label => $uid ) { ok( "a $label opening the address by hand is refused", $page( $uid ) === 'DIE' ); }
 
