@@ -75,6 +75,19 @@ ok( 'aborting twice is harmless', true );
 ( new Restorer( $wpdb ) )->abort( [ 'phase' => 'people' ] );
 ok( 'aborting a restore that never got started is harmless', true );
 
+// ── a state that names a school this restore did NOT make can never remove it (forged, stale, or a bug)
+$before = [ 'students' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}students WHERE school_id = $SRC" ), 'scores' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}assessment_scores WHERE school_id = $SRC" ), 'school' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}schools WHERE id = $SRC" ) ];
+$r = new Restorer( $wpdb ); $evil = $r->begin( $tmp, 'Evil twin' ); $evil['school'] = $SRC;
+$r->abort( $evil );
+ok( 'abort with a state naming an EXISTING school removes nothing of that school', $before === [ 'students' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}students WHERE school_id = $SRC" ), 'scores' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}assessment_scores WHERE school_id = $SRC" ), 'school' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}schools WHERE id = $SRC" ) ] );
+$r2 = new Restorer( $wpdb ); $evil2 = $r2->begin( $tmp, 'Evil twin two' ); $evil2['school'] = $SRC; $evil2['phase'] = 'rows';
+$m = ''; try { for ( $i = 0; $i < 3; $i++ ) { $evil2 = ( new Restorer( $wpdb ) )->step( $tmp, $evil2, 5.0 ); } } catch ( \Throwable $e ) { $m = $e->getMessage(); }
+( new Restorer( $wpdb ) )->abort( $evil2 );
+ok( 'a step failing on a forged state also leaves the existing school whole', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}students WHERE school_id = $SRC" ) === $before['students'] && (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}schools WHERE id = $SRC" ) === 1 );
+$one = new Restorer( $wpdb ); $oneid = $one->restore( $tmp, 'Made and unmade' ); $kept = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}students WHERE school_id = $SRC" );
+ok( 'the one-go restore still adds a school normally after all this', $oneid > 0 && $oneid !== $SRC ); $remove( $oneid );
+ok( 'and the original is still whole', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}students WHERE school_id = $SRC" ) === $kept && $kept === $before['students'] );
+
 // ── a failure in a later step undoes everything, including work done in earlier steps
 $r = new Restorer( $wpdb ); $r->max_records_per_step = 5; $st3 = $r->begin( $tmp, 'Fails' ); $st3 = $r->step( $tmp, $st3, 30.0 );
 $k = 0; add_filter( 'query', function ( $q ) use ( &$k, $pre ) { if ( stripos( $q, 'INSERT INTO' ) === 0 && strpos( $q, $pre ) !== false && ++$k === 30 ) { throw new \RuntimeException( 'simulated failure' ); } return $q; } );

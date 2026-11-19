@@ -34,6 +34,9 @@ final class Restorer {
      */
     private string $job = '';
 
+    /** The school this object created itself, if any. Only a school this restore made may ever be removed by it. */
+    private int $made_school = 0;
+
     /** Marks an account made by a restore that has not finished. Cleared when the account is unlocked in the last step. */
     private const TAG = 'educbt-restore:';
 
@@ -281,8 +284,35 @@ final class Restorer {
     }
 
     /** Remove the school's rows and everything made outside them, found from the state alone. */
+    /** True only for a school this restore created: the one this object made, or the one whose code the job wrote down. */
+    private function made_by_this_restore( int $school ): bool {
+        if ( $school === $this->made_school ) {
+            return true;
+        }
+
+        if ( $this->job === '' ) {
+            return false;
+        }
+
+        $note = get_option( 'educbt_restore_job_' . $this->job );
+
+        if ( ! is_array( $note ) || empty( $note['code'] ) ) {
+            return false;
+        }
+
+        $code = (string) $this->db->get_var( $this->db->prepare( "SELECT school_code FROM {$this->db->prefix}educbt_schools WHERE id = %d", $school ) );
+
+        return $code !== '' && hash_equals( (string) $note['code'], $code );
+    }
+
     private function abort_state( array $state ): void {
         $school = (int) ( $state['school'] ?? 0 );
+
+        // A school is only ever removed if THIS restore made it. A state that names any other school (a forged or stale one,
+        // a bug) removes nothing: the accounts and photos the restore made are still cleaned up, the school is left alone.
+        if ( $school > 0 && ! $this->made_by_this_restore( $school ) ) {
+            $school = 0;
+        }
 
         if ( $school > 0 ) {
             $prefix = $this->db->prefix . 'educbt_';
@@ -752,8 +782,9 @@ final class Restorer {
 
         $this->report['school_code'] = $code;
         $this->report['subdomain']   = $subdomain;
+        $this->made_school           = (int) $this->db->insert_id;
 
-        return (int) $this->db->insert_id;
+        return $this->made_school;
     }
 
     /** Rows per multi-row insert. Large enough to be fast, small enough to stay under the database's packet limit. */

@@ -35,6 +35,8 @@ class SchoolRestoreController {
         add_action( 'wp_ajax_educbt_restore_piece', [ $this, 'ajax_piece' ] );
         add_action( 'wp_ajax_educbt_restore_check', [ $this, 'ajax_check' ] );
         add_action( 'wp_ajax_educbt_restore_run', [ $this, 'ajax_run' ] );
+        add_action( 'wp_ajax_educbt_restore_begin', [ $this, 'ajax_begin' ] );
+        add_action( 'wp_ajax_educbt_restore_step', [ $this, 'ajax_step' ] );
         add_action( 'wp_ajax_educbt_restore_cancel', [ $this, 'ajax_cancel' ] );
     }
 
@@ -137,12 +139,128 @@ class SchoolRestoreController {
         return [ 'school_id' => $school_id, 'report' => $report ];
     }
 
+    /** Seconds one step may work. Kept well under the shortest limit hosts commonly set (30). */
+    public const STEP_SECONDS = 8.0;
+
+    /** @return string the transient that holds a running restore's state; only the server ever writes it */
+    private static function state_key( string $id ): string {
+        return 'educbt_rs_' . $id;
+    }
+
+    /**
+     * Start a restore that runs in steps. The saved state lives on the server, never in the browser, so a person cannot hand
+     * a step a state they made up.
+     *
+     * @return array<string,mixed> progress
+     * @throws FormatError
+     */
+    public static function begin( string $id, string $name = '' ): array {
+        global $wpdb;
+
+        $up = new ChunkedUpload( self::temp_dir() );
+        self::must_own( $up, $id );
+
+        if ( get_transient( self::state_key( $id ) ) ) {
+            throw new FormatError( 'This restore has already started.' );
+        }
+
+        $path  = $up->finish( $id );
+        $count = Reader::verify( $path );   // checked again: the file could have changed between the two steps
+        $state = ( new Restorer( $wpdb ) )->begin( $path, $name );
+
+        $state['user']  = get_current_user_id();
+        $state['total'] = (int) array_sum( $count['counts'] ?? [] );
+        set_transient( self::state_key( $id ), $state, DAY_IN_SECONDS );
+
+        return self::progress( $state );
+    }
+
+    /**
+     * Do one step of a running restore. On any failure everything is removed (by the Restorer), the upload is discarded, and
+     * a plain-words error comes back.
+     *
+     * @return array<string,mixed> progress, plus the report once the phase is 'done'
+     * @throws FormatError
+     */
+    public static function step( string $id ): array {
+        global $wpdb;
+
+        $up = new ChunkedUpload( self::temp_dir() );
+        self::must_own( $up, $id );
+
+        $state = get_transient( self::state_key( $id ) );
+
+        if ( ! is_array( $state ) || (int) ( $state['user'] ?? 0 ) !== get_current_user_id() ) {
+            throw new FormatError( 'That restore was not found. Start it again.' );
+        }
+
+        // One step at a time: a second tab, or a retry after a slow reply, must not run the same step twice.
+        $lock = 'educbt_rs_lock_' . $id;
+
+        if ( get_transient( $lock ) ) {
+            throw new FormatError( 'busy' );
+        }
+
+        set_transient( $lock, 1, 90 );
+
+        try {
+            $path    = $up->finish( $id );
+            $restore = new Restorer( $wpdb );
+
+            // Never set by the screen. Lets a test make a small school take many steps, so a restore that is still running can be inspected.
+            $restore->max_records_per_step = max( 0, (int) apply_filters( 'educbt_restore_max_records_per_step', 0 ) );
+
+            try {
+                $state = $restore->step( $path, $state, self::STEP_SECONDS );
+            } catch ( \Throwable $e ) {
+                // The Restorer has already removed what it made. Take the upload and the saved state away too.
+                delete_transient( self::state_key( $id ) );
+                $up->discard( $id );
+
+                throw $e instanceof FormatError ? $e : new FormatError( 'Something went wrong on the server, and nothing was changed. Try again.' );
+            }
+
+            if ( $state['phase'] === 'done' ) {
+                delete_transient( self::state_key( $id ) );
+                $up->discard( $id );
+                self::record( (int) $state['school'], (array) $state['report'] );
+
+                return array_merge( self::progress( $state ), [ 'school_id' => (int) $state['school'], 'report' => $state['report'] ] );
+            }
+
+            set_transient( self::state_key( $id ), $state, DAY_IN_SECONDS );
+
+            return self::progress( $state );
+        } finally {
+            delete_transient( $lock );
+        }
+    }
+
+    /** What the screen needs to draw a progress bar, nothing else. */
+    private static function progress( array $state ): array {
+        $phase = (string) $state['phase'];
+        $label = [ 'people' => 'Preparing accounts', 'school' => 'Creating the school', 'rows' => 'Adding records', 'finish' => 'Finishing', 'done' => 'Done' ][ $phase ] ?? 'Working';
+
+        return [ 'phase' => $phase, 'label' => $label, 'rows' => (int) ( $state['report']['tables'] ? array_sum( $state['report']['tables'] ) : 0 ), 'total' => (int) ( $state['total'] ?? 0 ) ];
+    }
+
     public static function cancel( string $id ): void {
+        global $wpdb;
+
         $up = new ChunkedUpload( self::temp_dir() );
 
-        if ( $up->belongs_to( $id, get_current_user_id() ) ) {
-            $up->discard( $id );
+        if ( ! $up->belongs_to( $id, get_current_user_id() ) ) {
+            return;
         }
+
+        $state = get_transient( self::state_key( $id ) );
+
+        if ( is_array( $state ) && (int) ( $state['user'] ?? 0 ) === get_current_user_id() ) {
+            ( new Restorer( $wpdb ) )->abort( $state );   // removes the half-made school, its accounts and photos
+            delete_transient( self::state_key( $id ) );
+        }
+
+        $up->discard( $id );
     }
 
     /** One person cannot read, check or restore another person's upload. */
@@ -240,6 +358,16 @@ class SchoolRestoreController {
         $this->answer( fn () => self::run( sanitize_key( (string) ( $_POST['id'] ?? '' ) ), sanitize_text_field( wp_unslash( (string) ( $_POST['name'] ?? '' ) ) ) ) );
     }
 
+    public function ajax_begin(): void {
+        $this->gate();
+        $this->answer( fn () => self::begin( sanitize_key( (string) ( $_POST['id'] ?? '' ) ), sanitize_text_field( wp_unslash( (string) ( $_POST['name'] ?? '' ) ) ) ) );
+    }
+
+    public function ajax_step(): void {
+        $this->gate();
+        $this->answer( fn () => self::step( sanitize_key( (string) ( $_POST['id'] ?? '' ) ) ) );
+    }
+
     public function ajax_cancel(): void {
         $this->gate();
         $this->answer( function () {
@@ -274,6 +402,7 @@ class SchoolRestoreController {
             <div id="er-progress" hidden style="max-width:760px;margin-top:16px">
                 <p id="er-status" style="margin:0 0 6px" aria-live="polite"></p>
                 <progress id="er-bar" max="100" value="0" style="width:100%"></progress>
+                <p><button type="button" class="button" id="er-stop" hidden><?php esc_html_e( 'Stop and remove what was added', 'educbt-pro' ); ?></button></p>
             </div>
 
             <div id="er-review" hidden style="max-width:760px;margin-top:16px;padding:14px;background:#fff;border:1px solid #c3c4c7;border-radius:4px">
@@ -302,6 +431,11 @@ class SchoolRestoreController {
             'sending'  => __( 'Sending the file', 'educbt-pro' ),
             'checking' => __( 'Checking the whole file. Nothing is being added yet.', 'educbt-pro' ),
             'adding'   => __( 'Adding the school. This can take a few minutes for a large school. Keep this page open.', 'educbt-pro' ),
+            'working'  => __( 'Working', 'educbt-pro' ),
+            'records'  => __( 'records added', 'educbt-pro' ),
+            'stop'     => __( 'Stop and remove what was added', 'educbt-pro' ),
+            'stopped'  => __( 'Stopped. Everything that had been added was removed.', 'educbt-pro' ),
+            'retrying' => __( 'The connection is slow. Trying again...', 'educbt-pro' ),
             'lost'     => __( 'The connection was lost. Nothing was added. Reload the page and start again.', 'educbt-pro' ),
             'name'     => __( 'A school name is needed (at least 3 letters).', 'educbt-pro' ),
             'facts'    => [
@@ -378,7 +512,29 @@ class SchoolRestoreController {
             $('er-run').addEventListener('click', function () {
                 var name = $('er-name').value.trim(); if (name.length < 3) { fail(T.name); $('er-review').hidden = false; $('er-step-pick').hidden = true; return; }
                 $('er-review').hidden = true; $('er-error').hidden = true; status(T.adding); $('er-bar').removeAttribute('value');
-                call('educbt_restore_run', { id: upId, name: name }).then(function (d) {
+                var stopped = false, tries = 0, runId = upId;
+                $('er-stop').hidden = false;
+                function pause(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+                function loop() {
+                    if (stopped) { return Promise.reject(new Error('stopped')); }
+                    return call('educbt_restore_step', { id: runId }).then(function (d) {
+                        tries = 0;
+                        var pct = d.total > 0 ? Math.min(99, Math.round(100 * d.rows / d.total)) : undefined;
+                        status(d.label + (d.rows ? ' (' + d.rows.toLocaleString() + ' ' + T.records + ')' : ''), d.phase === 'done' ? 100 : pct);
+                        return d.phase === 'done' ? d : loop();
+                    }, function (e) {
+                        // 'busy' = the last step is still finishing; a network blip: wait and ask for the SAME step again (safe, the server holds the state)
+                        var retry = (e.message === 'busy' || e.message === T.lost) && tries++ < 6;
+                        if (!retry) { throw e; }
+                        status(T.retrying); return pause(2000 * tries).then(loop);
+                    });
+                }
+                $('er-stop').onclick = function () {
+                    stopped = true; $('er-stop').disabled = true;
+                    call('educbt_restore_cancel', { id: runId }).catch(function () {}).then(function () { $('er-progress').hidden = true; $('er-stop').hidden = true; $('er-stop').disabled = false; var b = $('er-done'); b.hidden = false; b.textContent = T.stopped; upId = ''; });
+                };
+                call('educbt_restore_begin', { id: runId, name: name }).then(loop).then(function (d) {
+                    $('er-stop').hidden = true;
                     var r = d.report, box = $('er-done'); box.textContent = ''; box.hidden = false; $('er-progress').hidden = true;
                     var p = document.createElement('div'); p.className = 'notice notice-success inline'; var pp = document.createElement('p');
                     var strong = document.createElement('strong'); strong.textContent = T.ok; pp.appendChild(strong); pp.appendChild(document.createTextNode(' ' + T.code + ': ' + r.school_code)); p.appendChild(pp); box.appendChild(p);
@@ -387,7 +543,7 @@ class SchoolRestoreController {
                     list(T.renamed, Object.keys(r.users.renamed || {}).map(function (k) { return k + ' \u2192 ' + r.users.renamed[k]; }));
                     var rn = []; Object.keys(r.renumbered || {}).forEach(function (c) { Object.keys(r.renumbered[c]).forEach(function (k) { rn.push(k + ' \u2192 ' + r.renumbered[c][k]); }); }); list(T.renum, rn);
                     upId = '';
-                }).catch(function (e) { fail(e.message); });
+                }).catch(function (e) { $('er-stop').hidden = true; if (e.message !== 'stopped') { fail(e.message); } });
             });
         })();
         </script>
