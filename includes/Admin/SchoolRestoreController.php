@@ -3,6 +3,7 @@
 namespace EduCBTPro\Admin;
 
 use EduCBTPro\Backup\ChunkedUpload;
+use EduCBTPro\Backup\RestoreSweeper;
 use EduCBTPro\Backup\FormatError;
 use EduCBTPro\Backup\Reader;
 use EduCBTPro\Backup\Restorer;
@@ -142,6 +143,19 @@ class SchoolRestoreController {
     /** Seconds one step may work. Kept well under the shortest limit hosts commonly set (30). */
     public const STEP_SECONDS = 8.0;
 
+    /** Undo restores that were started and abandoned. Runs when someone opens the screen or begins a restore, never in the background. */
+    public static function sweep_abandoned( string $keep = '' ): array {
+        global $wpdb;
+
+        $up = new ChunkedUpload( self::temp_dir() );
+
+        return RestoreSweeper::sweep( $wpdb, static function ( string $upload ) use ( $up ): void {
+            delete_transient( self::state_key( $upload ) );
+            delete_transient( 'educbt_rs_lock_' . $upload );
+            $up->discard( $upload );
+        }, $keep );
+    }
+
     /** @return string the transient that holds a running restore's state; only the server ever writes it */
     private static function state_key( string $id ): string {
         return 'educbt_rs_' . $id;
@@ -164,9 +178,12 @@ class SchoolRestoreController {
             throw new FormatError( 'This restore has already started.' );
         }
 
+        self::sweep_abandoned();
+
         $path  = $up->finish( $id );
         $count = Reader::verify( $path );   // checked again: the file could have changed between the two steps
         $state = ( new Restorer( $wpdb ) )->begin( $path, $name );
+        RestoreSweeper::touch( (string) $state['job'], $id );   // listed BEFORE anything is made, so even a request killed at once can be found
 
         $state['user']  = get_current_user_id();
         $state['total'] = (int) array_sum( $count['counts'] ?? [] );
@@ -214,6 +231,7 @@ class SchoolRestoreController {
                 $state = $restore->step( $path, $state, self::STEP_SECONDS );
             } catch ( \Throwable $e ) {
                 // The Restorer has already removed what it made. Take the upload and the saved state away too.
+                RestoreSweeper::forget( (string) ( $state['job'] ?? '' ) );
                 delete_transient( self::state_key( $id ) );
                 $up->discard( $id );
 
@@ -221,6 +239,7 @@ class SchoolRestoreController {
             }
 
             if ( $state['phase'] === 'done' ) {
+                RestoreSweeper::forget( (string) $state['job'] );
                 delete_transient( self::state_key( $id ) );
                 $up->discard( $id );
                 self::record( (int) $state['school'], (array) $state['report'] );
@@ -229,6 +248,7 @@ class SchoolRestoreController {
             }
 
             set_transient( self::state_key( $id ), $state, DAY_IN_SECONDS );
+            RestoreSweeper::touch( (string) $state['job'], $id );
 
             return self::progress( $state );
         } finally {
@@ -257,6 +277,7 @@ class SchoolRestoreController {
 
         if ( is_array( $state ) && (int) ( $state['user'] ?? 0 ) === get_current_user_id() ) {
             ( new Restorer( $wpdb ) )->abort( $state );   // removes the half-made school, its accounts and photos
+            RestoreSweeper::forget( (string) ( $state['job'] ?? '' ) );
             delete_transient( self::state_key( $id ) );
         }
 
@@ -383,6 +404,8 @@ class SchoolRestoreController {
         if ( ! SchoolBackupController::can_download() ) {
             wp_die( esc_html__( 'Permission denied.', 'educbt-pro' ), '', [ 'response' => 403 ] );
         }
+
+        self::sweep_abandoned();   // only after the permission check: a restore someone walked away from is undone when the screen is next opened
 
         $piece = 1024 * 1024;   // 1 MB: under the 2 MB many hosts allow
         $max   = (int) min( wp_max_upload_size(), $piece );

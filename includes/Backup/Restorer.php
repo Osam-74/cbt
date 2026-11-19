@@ -283,7 +283,6 @@ final class Restorer {
         $this->created_files = array_map( 'strval', (array) ( $state['files'] ?? [] ) );
     }
 
-    /** Remove the school's rows and everything made outside them, found from the state alone. */
     /** True only for a school this restore created: the one this object made, or the one whose code the job wrote down. */
     private function made_by_this_restore( int $school ): bool {
         if ( $school === $this->made_school ) {
@@ -305,6 +304,7 @@ final class Restorer {
         return $code !== '' && hash_equals( (string) $note['code'], $code );
     }
 
+    /** Remove the school's rows and everything made outside them, found from the state alone. */
     private function abort_state( array $state ): void {
         $school = (int) ( $state['school'] ?? 0 );
 
@@ -541,6 +541,10 @@ final class Restorer {
         $this->report['school_id'] = $school;
         $state['report']           = $this->report;
         $state['phase']            = 'done';
+
+        // A finished restore leaves nothing behind that could ever lead back to its school: with the note gone, recover() has no
+        // code to look the school up by, so an old job id can never remove a completed school.
+        delete_option( 'educbt_restore_job_' . $this->job );
 
         return $state;
     }
