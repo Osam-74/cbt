@@ -51,6 +51,7 @@ final class Reader {
         $header   = null;
         $counts   = [];
         $files    = 0;
+        $wp_users = 0;
         $lines    = 0;
         $bytes    = 0;
         $footer   = null;
@@ -95,6 +96,17 @@ final class Reader {
                 }
 
                 ++$files;
+            } elseif ( $type === 'wpuser' ) {
+                if ( ! isset( $record['data'] ) || ! is_array( $record['data'] ) || ! is_int( $record['data']['wp_user_id'] ?? null ) ) {
+                    throw new FormatError( "The backup is damaged: line {$number} is an incomplete account." );
+                }
+
+                // A hash in a file that says it carries none is the one mistake that must never pass.
+                if ( isset( $record['data']['user_pass'] ) && ( $header['credentials'] ?? '' ) !== Format::CREDENTIALS_HASHES ) {
+                    throw new FormatError( 'The backup holds a password although it says it holds none, so it was refused.' );
+                }
+
+                ++$wp_users;
             } elseif ( $type === 'footer' ) {
                 $footer = $record;
                 // The footer's checksum cannot cover itself: hash the footer WITHOUT it.
@@ -131,6 +143,10 @@ final class Reader {
             throw new FormatError( 'The backup is damaged: its file total does not match its contents.' );
         }
 
+        if ( (int) ( $footer['wp_users'] ?? 0 ) !== $wp_users ) {
+            throw new FormatError( 'The backup is damaged: its account total does not match its contents.' );
+        }
+
         if ( (int) ( $footer['lines'] ?? -1 ) !== $lines ) {
             throw new FormatError( 'The backup is damaged: its record total does not match its contents.' );
         }
@@ -141,7 +157,7 @@ final class Reader {
             throw new FormatError( 'The backup failed its integrity check. It was changed or damaged after it was made, so it was refused.' );
         }
 
-        return [ 'header' => $header, 'counts' => $counts, 'files' => $files, 'lines' => $lines, 'checksum' => $stored, 'bytes' => $bytes ];
+        return [ 'header' => $header, 'counts' => $counts, 'files' => $files, 'wp_users' => $wp_users, 'lines' => $lines, 'checksum' => $stored, 'bytes' => $bytes ];
     }
 
     /**

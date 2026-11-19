@@ -20,6 +20,8 @@ final class Writer {
     private \HashContext $hash;
     private int $lines = 0;
     private int $files = 0;
+    private int $wp_users = 0;
+    private string $credentials = Format::CREDENTIALS_NONE;
     /** @var array<string,int> */
     private array $counts = [];
     private bool $finished = false;
@@ -36,6 +38,8 @@ final class Writer {
         $this->hash   = hash_init( 'sha256' );
 
         $credentials = ( $header['credentials'] ?? Format::CREDENTIALS_NONE ) === Format::CREDENTIALS_HASHES ? Format::CREDENTIALS_HASHES : Format::CREDENTIALS_NONE;
+
+        $this->credentials = $credentials;
 
         $this->emit( [
             't'              => 'header',
@@ -54,6 +58,21 @@ final class Writer {
         $this->counts[ $table ] = ( $this->counts[ $table ] ?? 0 ) + 1;
     }
 
+    /**
+     * A person's WordPress account. A password hash may only be written into a file that DECLARED it carries
+     * passwords, so a file labelled "no passwords" can never hold one by mistake.
+     *
+     * @param array<string,mixed> $record
+     */
+    public function wp_user( array $record ): void {
+        if ( isset( $record['user_pass'] ) && $this->credentials !== Format::CREDENTIALS_HASHES ) {
+            throw new FormatError( 'A password was about to be written into a backup that is labelled as carrying none. Nothing was written.' );
+        }
+
+        $this->emit( [ 't' => 'wpuser', 'data' => $record ] );
+        ++$this->wp_users;
+    }
+
     public function file( string $name, string $mime, string $bytes ): void {
         $this->emit( [ 't' => 'file', 'name' => $name, 'mime' => $mime, 'base64' => base64_encode( $bytes ) ] );
         ++$this->files;
@@ -68,7 +87,7 @@ final class Writer {
         ksort( $this->counts, SORT_STRING );
 
         // The footer is part of the hashed stream EXCEPT its own checksum field.
-        $footer = [ 't' => 'footer', 'counts' => $this->counts, 'files' => $this->files, 'lines' => $this->lines + 1 ];
+        $footer = [ 't' => 'footer', 'counts' => $this->counts, 'files' => $this->files, 'wp_users' => $this->wp_users, 'lines' => $this->lines + 1 ];
         $this->hash_line( Format::line( $footer ) );
         $checksum = hash_final( $this->hash );
 

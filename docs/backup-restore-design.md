@@ -50,3 +50,27 @@ Consequences:
 3. The file format must be streamable: newline-delimited JSON records inside the gzip, with the checksum
    computed incrementally, instead of one big JSON document.
 4. Restore verifies the WHOLE file (streaming pass 1, writes nothing) before writing any row (pass 2).
+
+## Rows with school_id = 0 (found 2026-11-19 in a real install)
+3 questions in the demo install have school_id = 0: no school at all (written before multi-school support).
+No plugin query treats 0 as "shared", so they are invisible inside the plugin but are still the site's data.
+Exporter rule: on a site with exactly ONE school they belong to it, so they ARE exported and the report says so.
+On a site with several schools the exporter cannot know whose they are, so it must NOT guess: it lists them in the
+export report and the person chooses which school receives them (never silently dropped, never silently assigned).
+
+## Exporter (built 2026-11-19)
+`includes/Backup/Exporter.php`: read-only, streamed in batches of 500 by id (memory is one batch, not the school).
+- New record type `wpuser` (a person's WordPress account). The Writer refuses to write a `user_pass` into a file whose
+  header says `credentials: none`, and the Reader refuses a file that holds one anyway. Footer now counts `wp_users`.
+- Only four columns mean "this account IS this person" (users/staff/students/guardians .wp_user_id). Other user
+  columns (entered_by, approved_by, created_by...) name whoever acted, usually the site administrator, and do NOT
+  cause an account to be exported. Found by reading a real export: the first version exported `admin`.
+- A site administrator (manage_options / super admin) is never exported, even if a row links to one.
+- Live secrets are blanked by the registry `strip` rule (guardian invite tokens, exam access codes, sitting session
+  tokens); FORBIDDEN_COLUMNS (user_pass, user_activation_key, session_tokens, two_factor_secret, totp_secret) are
+  removed from every row even if a future plugin version adds them to a table.
+- Photos: only real files under wp-content/uploads and only images; a URL that climbs out of uploads is reported
+  missing, never read. rows with school_id 0 follow the rule above (single school: included; several: listed, not guessed).
+- harness/test-exporter.php: 111 checks against the live database; every expectation is read from the database,
+  never from the exporter's own report. Mutation-tested (other school's rows, admin export, hashes when not asked,
+  login-column rule, path traversal, strip rule, forbidden columns): each fails the suite.
