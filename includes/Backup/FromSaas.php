@@ -1,0 +1,310 @@
+<?php
+
+namespace EduCBTPro\Backup;
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+/**
+ * Turns a school backup made by the EduCBT platform into the plugin's own backup records, so the plugin's Restorer (atomic,
+ * resumable, with its own cleanup) can restore it. This class only translates: it touches no database and no WordPress function.
+ *
+ * Phase 1 covers structure and people: sessions, terms, year groups, departments, classes, subjects, staff, students,
+ * guardians, enrolments, subject registration, teaching duties. Everything else in the file is NAMED in the report as not yet
+ * translated, never silently dropped.
+ *
+ * Rules that decide the shape:
+ *  - Nothing is lost. A row that cannot be placed is kept where it can be and reported; it is only left out when it points at
+ *    something that does not exist at all, and then it is listed.
+ *  - A person signs in to the plugin by staff number or admission number, so those travel exactly. Their password hash travels
+ *    only when the SaaS file carries Argon2id hashes AND the caller says this host can verify them.
+ */
+final class FromSaas {
+
+    public const SAAS_FORMAT = 'educbt-school-backup';
+
+    /** SaaS login roles -> the plugin's staff role slugs. */
+    private const STAFF_SLUG = [
+        'teacher'        => 'educbt_teacher',
+        'principal'      => 'educbt_principal',
+        'vice_principal' => 'educbt_vice_principal',
+        'exam_officer'   => 'educbt_exam_officer',
+    ];
+
+    /** SaaS staff status -> the plugin's. */
+    private const STAFF_STATUS = [ 'active' => 'active', 'suspended' => 'suspended', 'left' => 'left' ];
+
+    /** SaaS tables this phase translates. Anything else in the file is reported. */
+    private const DONE = [
+        'academic_sessions', 'terms', 'class_levels', 'departments', 'classes', 'subjects', 'users', 'staff', 'students', 'guardians',
+        'guardian_student', 'enrollments', 'student_subjects', 'staff_assignments',
+    ];
+
+    /** Tables that exist only to support sign-in on the platform; the plugin signs in a different way. */
+    private const SUPPORT = [ 'user_login_aliases' ];
+
+    /**
+     * @param array<string,mixed> $doc            a SaaS backup document, already verified
+     * @param bool                $can_verify_argon whether this host's WordPress can check Argon2id passwords
+     * @return array{school:array<string,mixed>,tables:array<string,list<array<string,mixed>>>,wpusers:list<array<string,mixed>>,credentials:string,report:array<string,mixed>}
+     * @throws FormatError
+     */
+    public static function translate( array $doc, bool $can_verify_argon = true ): array {
+        if ( ( $doc['format'] ?? '' ) !== self::SAAS_FORMAT ) {
+            throw new FormatError( 'This is not an EduCBT platform school backup.' );
+        }
+
+        $T       = (array) ( $doc['tables'] ?? [] );
+        $rows    = static fn ( string $t ): array => array_values( array_filter( (array) ( $T[ $t ] ?? [] ), 'is_array' ) );
+        $notes   = [];
+        $out     = [];
+        $users   = [];
+        $carries = ( $doc['credentials'] ?? 'none' ) === 'password-hashes';
+
+        foreach ( $rows( 'users' ) as $u ) {
+            $users[ (int) $u['id'] ] = $u;
+        }
+
+        // ── Structure ─────────────────────────────────────────────
+        $out['academic_sessions'] = array_map( static fn ( array $r ): array => [
+            'id' => (int) $r['id'], 'school_id' => 0, 'title' => self::s( $r['title'] ?? null ) ?? 'Session ' . $r['id'],
+            'starts_on' => self::d( $r['starts_on'] ?? null ), 'ends_on' => self::d( $r['ends_on'] ?? null ),
+            'is_current' => self::b( $r['is_current'] ?? false ) ? 1 : 0, 'status' => 'active',
+        ], $rows( 'academic_sessions' ) );
+        $sessionIds = array_column( $out['academic_sessions'], 'id' );
+
+        $out['terms'] = [];
+        foreach ( $rows( 'terms' ) as $r ) {
+            if ( ! in_array( (int) $r['session_id'], $sessionIds, true ) ) {
+                $notes[] = 'A term pointed at a session that is not in the file, so it was left out.';
+                continue;
+            }
+            $out['terms'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'session_id' => (int) $r['session_id'], 'title' => self::s( $r['title'] ?? null ) ?? 'Term ' . $r['id'],
+                'term_order' => (int) ( $r['position'] ?? 1 ), 'starts_on' => self::d( $r['starts_on'] ?? null ), 'ends_on' => self::d( $r['ends_on'] ?? null ),
+                'is_current' => self::b( $r['is_current'] ?? false ) ? 1 : 0,
+            ];
+        }
+
+        $levels = $rows( 'class_levels' );
+        usort( $levels, static fn ( $a, $b ): int => (int) ( $a['level_order'] ?? 0 ) <=> (int) ( $b['level_order'] ?? 0 ) );
+        $out['class_levels'] = [];
+        foreach ( $levels as $i => $r ) {
+            $next = $levels[ $i + 1 ]['id'] ?? null;   // the next year group is the next in order; the last one is terminal
+            $out['class_levels'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'name' => self::s( $r['name'] ?? null ) ?? 'Level ' . $r['id'], 'code' => self::s( $r['code'] ?? null ),
+                'stage' => in_array( $r['stage'] ?? '', [ 'junior', 'senior' ], true ) ? $r['stage'] : 'junior', 'level_order' => (int) ( $r['level_order'] ?? 0 ),
+                'is_terminal' => $next === null ? 1 : 0, 'next_level_id' => $next === null ? null : (int) $next,
+            ];
+        }
+        $levelIds = array_column( $out['class_levels'], 'id' );
+
+        $out['departments'] = array_map( static fn ( array $r ): array => [
+            'id' => (int) $r['id'], 'school_id' => 0, 'name' => self::s( $r['name'] ?? null ) ?? 'Department ' . $r['id'], 'code' => self::s( $r['code'] ?? null ),
+            'applies_to' => 'senior', 'sort_order' => (int) ( $r['sort_order'] ?? 0 ),
+        ], $rows( 'departments' ) );
+        $deptIds = array_column( $out['departments'], 'id' );
+
+        $levelName = [];
+        foreach ( $out['class_levels'] as $l ) {
+            $levelName[ $l['id'] ] = $l['name'];
+        }
+
+        $out['classes'] = [];
+        foreach ( $rows( 'classes' ) as $r ) {
+            if ( ! in_array( (int) $r['level_id'], $levelIds, true ) ) {
+                $notes[] = 'Class "' . ( self::s( $r['display_name'] ?? null ) ?? $r['id'] ) . '" has no year group in the file, so it was left out.';
+                continue;
+            }
+            $dept = self::link( $r['department_id'] ?? null );
+            $out['classes'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'level_id' => (int) $r['level_id'], 'department_id' => $dept !== null && in_array( $dept, $deptIds, true ) ? $dept : null,
+                'class_name' => $levelName[ (int) $r['level_id'] ], 'class_level' => $levelName[ (int) $r['level_id'] ], 'arm' => self::s( $r['arm'] ?? null ),
+                'display_name' => self::s( $r['display_name'] ?? null ) ?? (string) $r['id'], 'status' => self::s( $r['status'] ?? null ) ?? 'active', 'capacity' => (int) ( $r['capacity'] ?? 0 ),
+            ];
+        }
+        $classIds = array_column( $out['classes'], 'id' );
+
+        $out['subjects_v2'] = array_map( static fn ( array $r ): array => [
+            'id' => (int) $r['id'], 'school_id' => 0, 'name' => self::s( $r['name'] ?? null ) ?? (string) $r['code'], 'code' => self::s( $r['code'] ?? null ),
+            'stage' => self::s( $r['stage'] ?? null ) ?? 'both', 'category' => self::s( $r['category'] ?? null ) ?? 'elective',
+            'department_id' => ( $d = self::link( $r['department_id'] ?? null ) ) !== null && in_array( $d, $deptIds, true ) ? $d : null,
+            'is_compulsory' => self::b( $r['is_compulsory'] ?? false ) ? 1 : 0, 'status' => self::s( $r['status'] ?? null ) ?? 'active',
+        ], $rows( 'subjects' ) );
+        $subjectIds = array_column( $out['subjects_v2'], 'id' );
+
+        // ── People ────────────────────────────────────────────────
+        $wp = [];
+        $report = [ 'passwords_carried' => 0, 'passwords_not_carried' => 0 ];
+        $person = static function ( ?int $userId, string $login, string $email ) use ( &$wp, $users, $carries, $can_verify_argon, &$report ): ?int {
+            if ( $userId === null || ! isset( $users[ $userId ] ) ) {
+                return null;
+            }
+            $u    = $users[ $userId ];
+            $hash = (string) ( $u['password_hash'] ?? '' );
+            $ok   = $carries && $hash !== '' && str_starts_with( $hash, '$argon2id$' ) && $can_verify_argon;
+            $ok ? ++$report['passwords_carried'] : ++$report['passwords_not_carried'];
+            $wp[ $userId ] = [
+                'old_id' => $userId, 'user_login' => $login, 'user_email' => $email !== '' ? $email : self::s( $u['email'] ?? null ) ?? '',
+                'user_pass' => $ok ? $hash : '', 'display_name' => $login,
+            ];
+
+            return $userId;
+        };
+
+        $out['staff'] = [];
+        foreach ( $rows( 'staff' ) as $r ) {
+            $role = (string) ( $r['role'] ?? ( $users[ (int) ( $r['user_id'] ?? 0 ) ]['role'] ?? 'teacher' ) );
+            if ( ! isset( self::STAFF_SLUG[ $role ] ) ) {
+                $notes[] = "Staff member {$r['staff_number']} had the role \"{$role}\", which the plugin does not know, so they were added as a teacher.";
+                $role    = 'teacher';
+            }
+            $number = self::s( $r['staff_number'] ?? null ) ?? 'STF' . $r['id'];
+            $uid    = $person( self::link( $r['user_id'] ?? null ), $number, (string) ( $r['email'] ?? '' ) );
+            $out['staff'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'staff_number' => $number, 'wp_user_id' => $uid, 'first_name' => self::s( $r['first_name'] ?? null ) ?? '-',
+                'last_name' => self::s( $r['last_name'] ?? null ) ?? '-', 'title' => self::s( $r['title'] ?? null ), 'gender' => self::s( $r['gender'] ?? null ),
+                'email' => self::s( $r['email'] ?? null ), 'phone' => self::s( $r['phone'] ?? null ), 'photo' => self::s( $r['photo_url'] ?? null ),
+                'role_slug' => self::STAFF_SLUG[ $role ], 'status' => self::STAFF_STATUS[ (string) ( $r['status'] ?? 'active' ) ] ?? 'active',
+            ];
+        }
+        $staffIds = array_column( $out['staff'], 'id' );
+
+        // The class a student is in, for the plugin's loose text columns, comes from the newest enrolment.
+        $placed = [];
+        foreach ( $rows( 'enrollments' ) as $e ) {
+            $sid = (int) $e['student_id'];
+            if ( ! isset( $placed[ $sid ] ) || (int) $e['session_id'] > (int) $placed[ $sid ]['session_id'] ) {
+                $placed[ $sid ] = $e;
+            }
+        }
+        $classRow = [];
+        foreach ( $out['classes'] as $c ) {
+            $classRow[ $c['id'] ] = $c;
+        }
+
+        $out['students'] = [];
+        foreach ( $rows( 'students' ) as $r ) {
+            $adm = self::s( $r['admission_number'] ?? null );
+            if ( $adm === null ) {
+                $notes[] = 'A student (' . trim( ( $r['first_name'] ?? '' ) . ' ' . ( $r['last_name'] ?? '' ) ) . ') has no admission number, so they were left out.';
+                continue;
+            }
+            $uid   = $person( self::link( $r['user_id'] ?? null ), $adm, '' );
+            $first = self::s( $r['first_name'] ?? null ) ?? '-';
+            $last  = self::s( $r['last_name'] ?? null ) ?? '-';
+            $mid   = self::s( $r['middle_name'] ?? null );
+            $c     = isset( $placed[ (int) $r['id'] ] ) ? ( $classRow[ (int) $placed[ (int) $r['id'] ]['class_id'] ] ?? null ) : null;
+            $out['students'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'admission_number' => $adm, 'registration_number' => $adm, 'student_id' => $adm, 'wp_user_id' => $uid, 'login_username' => $adm,
+                'passport_photo' => self::s( $r['photo_url'] ?? null ), 'first_name' => $first, 'last_name' => $last, 'full_name' => trim( $first . ' ' . ( $mid ? $mid . ' ' : '' ) . $last ),
+                'gender' => self::s( $r['gender'] ?? null ), 'date_of_birth' => self::d( $r['date_of_birth'] ?? null ), 'parent_information' => self::s( $r['parent_name'] ?? null ),
+                'parent_phone' => self::s( $r['parent_phone'] ?? null ), 'parent_email' => self::s( $r['parent_email'] ?? null ), 'address' => self::s( $r['address'] ?? null ),
+                'class' => $c['class_level'] ?? null, 'arm' => $c['arm'] ?? null, 'status' => self::s( $r['status'] ?? null ) ?? 'active',
+                'status_changed_at' => self::d( $r['status_changed_at'] ?? null ),
+            ];
+        }
+        $studentIds = array_column( $out['students'], 'id' );
+
+        $out['guardians'] = [];
+        foreach ( $rows( 'guardians' ) as $r ) {
+            $name  = trim( (string) ( $r['full_name'] ?? '' ) );
+            $parts = $name === '' ? [ 'Guardian ' . $r['id'] ] : preg_split( '/\s+/', $name, 2 );
+            $uid   = $person( self::link( $r['user_id'] ?? null ), self::s( $r['email'] ?? null ) ?? 'parent' . $r['id'], (string) ( $r['email'] ?? '' ) );
+            $out['guardians'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'wp_user_id' => $uid, 'first_name' => $parts[0], 'last_name' => $parts[1] ?? '', 'email' => self::s( $r['email'] ?? null ),
+                'phone' => self::s( $r['phone'] ?? null ), 'invite_token' => null, 'invite_status' => 'none', 'status' => 'active',
+            ];
+        }
+        $guardianIds = array_column( $out['guardians'], 'id' );
+
+        $out['guardian_student'] = [];
+        foreach ( $rows( 'guardian_student' ) as $r ) {
+            if ( ! in_array( (int) $r['guardian_id'], $guardianIds, true ) || ! in_array( (int) $r['student_id'], $studentIds, true ) ) {
+                $notes[] = 'A guardian link pointed at a missing guardian or student and was left out.';
+                continue;
+            }
+            $out['guardian_student'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'guardian_id' => (int) $r['guardian_id'], 'student_id' => (int) $r['student_id'],
+                'relationship' => self::s( $r['relationship'] ?? null ) ?? 'guardian', 'is_primary' => 0, 'can_view_results' => self::b( $r['can_view_results'] ?? true ) ? 1 : 0,
+            ];
+        }
+
+        // ── Placement ─────────────────────────────────────────────
+        $out['enrollments'] = [];
+        foreach ( $rows( 'enrollments' ) as $r ) {
+            if ( ! in_array( (int) $r['student_id'], $studentIds, true ) || ! in_array( (int) $r['class_id'], $classIds, true ) || ! in_array( (int) $r['session_id'], $sessionIds, true ) ) {
+                $notes[] = 'An enrolment pointed at a missing student, class or session and was left out.';
+                continue;
+            }
+            $out['enrollments'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'student_id' => (int) $r['student_id'], 'class_id' => (int) $r['class_id'], 'session_id' => (int) $r['session_id'],
+                'department_id' => $classRow[ (int) $r['class_id'] ]['department_id'] ?? null, 'status' => self::s( $r['status'] ?? null ) ?? 'active',
+            ];
+        }
+
+        $out['student_subjects'] = [];
+        foreach ( $rows( 'student_subjects' ) as $r ) {
+            if ( ! in_array( (int) $r['student_id'], $studentIds, true ) || ! in_array( (int) $r['subject_id'], $subjectIds, true ) || ! in_array( (int) $r['session_id'], $sessionIds, true ) ) {
+                $notes[] = 'A subject registration pointed at a missing student, subject or session and was left out.';
+                continue;
+            }
+            $out['student_subjects'][] = [ 'id' => (int) $r['id'], 'school_id' => 0, 'student_id' => (int) $r['student_id'], 'subject_id' => (int) $r['subject_id'], 'session_id' => (int) $r['session_id'] ];
+        }
+
+        $out['staff_assignments'] = [];
+        foreach ( $rows( 'staff_assignments' ) as $r ) {
+            $cls = self::link( $r['class_id'] ?? null );
+            $sub = self::link( $r['subject_id'] ?? null );
+            $ok  = in_array( (int) $r['staff_id'], $staffIds, true ) && ( $cls === null || in_array( $cls, $classIds, true ) ) && ( $sub === null || in_array( $sub, $subjectIds, true ) );
+            if ( ! $ok ) {
+                $notes[] = 'A teaching duty pointed at a missing teacher, class or subject and was left out.';
+                continue;
+            }
+            $out['staff_assignments'][] = [
+                'id' => (int) $r['id'], 'school_id' => 0, 'staff_id' => (int) $r['staff_id'], 'assignment_type' => (string) $r['assignment_type'],
+                'class_id' => $cls, 'subject_id' => $sub, 'status' => self::s( $r['status'] ?? null ) ?? 'active',
+            ];
+        }
+
+        // ── What this phase did not translate: named, never silent ──
+        $skipped = [];
+        foreach ( $T as $name => $list ) {
+            if ( ! in_array( $name, self::DONE, true ) && ! in_array( $name, self::SUPPORT, true ) && is_array( $list ) && count( $list ) > 0 ) {
+                $skipped[ $name ] = count( $list );
+            }
+        }
+
+        $school = (array) ( $doc['school'] ?? [] );
+
+        return [
+            'school'      => [ 'school_name' => self::s( $school['name'] ?? ( $school['school_name'] ?? null ) ) ?? 'Restored school', 'address' => self::s( $school['address'] ?? null ),
+                'phone' => self::s( $school['phone'] ?? null ), 'email' => self::s( $school['email'] ?? null ) ],
+            'tables'      => $out,
+            'wpusers'     => array_values( $wp ),
+            'credentials' => $report['passwords_carried'] > 0 ? Format::CREDENTIALS_HASHES : Format::CREDENTIALS_NONE,
+            'report'      => $report + [ 'notes' => array_values( array_unique( $notes ) ), 'not_translated_yet' => $skipped ],
+        ];
+    }
+
+    private static function s( $v ): ?string {
+        return $v === null || trim( (string) $v ) === '' ? null : trim( (string) $v );
+    }
+
+    private static function link( $v ): ?int {
+        $n = is_numeric( $v ) ? (int) $v : 0;
+
+        return $n === 0 ? null : $n;
+    }
+
+    private static function b( $v ): bool {
+        return $v === true || $v === 1 || $v === '1' || $v === 'true';
+    }
+
+    private static function d( $v ): ?string {
+        $s = self::s( $v );
+
+        return $s === null ? null : substr( $s, 0, 10 );
+    }
+}
