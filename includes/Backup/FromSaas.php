@@ -41,8 +41,50 @@ final class FromSaas {
         'guardian_student', 'enrollments', 'student_subjects', 'staff_assignments',
     ];
 
+    /** The widest text each plugin column holds. A longer value is trimmed ONLY here, and every trim is reported by name. */
+    private const WIDTH = [
+        'academic_sessions' => [ 'title' => 50 ],
+        'terms'             => [ 'title' => 50 ],
+        'class_levels'      => [ 'name' => 50, 'code' => 20 ],
+        'departments'       => [ 'name' => 100, 'code' => 20 ],
+        'classes'           => [ 'arm' => 50, 'display_name' => 100, 'class_name' => 100, 'class_level' => 100 ],
+        'subjects_v2'       => [ 'name' => 150, 'code' => 30 ],
+        'staff'             => [ 'staff_number' => 50, 'first_name' => 100, 'last_name' => 100, 'email' => 191, 'phone' => 50, 'title' => 20, 'gender' => 20, 'photo' => 255 ],
+        'students'          => [ 'admission_number' => 100, 'registration_number' => 100, 'student_id' => 100, 'login_username' => 100, 'first_name' => 150, 'last_name' => 150, 'full_name' => 255, 'gender' => 50,
+            'parent_phone' => 100, 'parent_email' => 255, 'class' => 100, 'arm' => 50, 'passport_photo' => 255 ],
+        'guardians'         => [ 'first_name' => 100, 'last_name' => 100, 'email' => 191, 'phone' => 50 ],
+    ];
+
+    /** Text columns the plugin declares NOT NULL with an empty-text default: "nothing" is stored as '', never as null (which the database refuses). */
+    private const EMPTY_TEXT = [
+        'staff'     => [ 'title', 'gender', 'email', 'phone', 'photo' ],
+        'guardians' => [ 'first_name', 'last_name', 'email', 'phone', 'occupation', 'invite_token' ],
+    ];
+
     /** Tables that exist only to support sign-in on the platform; the plugin signs in a different way. */
     private const SUPPORT = [ 'user_login_aliases' ];
+
+    /**
+     * Write a translation as a plugin backup file, which the plugin's own restorer then restores. Nothing here knows about a database.
+     *
+     * @param array<string,mixed> $t the result of translate()
+     * @throws FormatError
+     */
+    public static function write( array $t, string $path ): string {
+        $w = new Writer( $path, [ 'school' => $t['school'], 'credentials' => $t['credentials'] ] );
+
+        foreach ( $t['wpusers'] as $record ) {
+            $w->wp_user( $record );
+        }
+
+        foreach ( array_keys( Registry::tables() ) as $table ) {
+            foreach ( $t['tables'][ $table ] ?? [] as $row ) {
+                $w->row( $table, $row );
+            }
+        }
+
+        return $w->finish();
+    }
 
     /**
      * @param array<string,mixed> $doc            a SaaS backup document, already verified
@@ -90,20 +132,23 @@ final class FromSaas {
         $levels = $rows( 'class_levels' );
         usort( $levels, static fn ( $a, $b ): int => (int) ( $a['level_order'] ?? 0 ) <=> (int) ( $b['level_order'] ?? 0 ) );
         $out['class_levels'] = [];
+        $levelCodes          = [];
         foreach ( $levels as $i => $r ) {
             $next = $levels[ $i + 1 ]['id'] ?? null;   // the next year group is the next in order; the last one is terminal
             $out['class_levels'][] = [
-                'id' => (int) $r['id'], 'school_id' => 0, 'name' => self::s( $r['name'] ?? null ) ?? 'Level ' . $r['id'], 'code' => self::s( $r['code'] ?? null ),
+                'id' => (int) $r['id'], 'school_id' => 0, 'name' => self::s( $r['name'] ?? null ) ?? 'Level ' . $r['id'], 'code' => self::code_of( self::s( $r['name'] ?? null ) ?? 'L' . $r['id'], 20, $levelCodes ),
                 'stage' => in_array( $r['stage'] ?? '', [ 'junior', 'senior' ], true ) ? $r['stage'] : 'junior', 'level_order' => (int) ( $r['level_order'] ?? 0 ),
                 'is_terminal' => $next === null ? 1 : 0, 'next_level_id' => $next === null ? null : (int) $next,
             ];
         }
         $levelIds = array_column( $out['class_levels'], 'id' );
 
-        $out['departments'] = array_map( static fn ( array $r ): array => [
-            'id' => (int) $r['id'], 'school_id' => 0, 'name' => self::s( $r['name'] ?? null ) ?? 'Department ' . $r['id'], 'code' => self::s( $r['code'] ?? null ),
-            'applies_to' => 'senior', 'sort_order' => (int) ( $r['sort_order'] ?? 0 ),
-        ], $rows( 'departments' ) );
+        $deptCodes          = [];
+        $out['departments'] = array_map( static function ( array $r ) use ( &$deptCodes ): array {
+            $name = self::s( $r['name'] ?? null ) ?? 'Department ' . $r['id'];
+
+            return [ 'id' => (int) $r['id'], 'school_id' => 0, 'name' => $name, 'code' => self::code_of( $name, 20, $deptCodes ), 'applies_to' => 'senior', 'sort_order' => (int) ( $r['sort_order'] ?? 0 ) ];
+        }, $rows( 'departments' ) );
         $deptIds = array_column( $out['departments'], 'id' );
 
         $levelName = [];
@@ -135,20 +180,47 @@ final class FromSaas {
         $subjectIds = array_column( $out['subjects_v2'], 'id' );
 
         // ── People ────────────────────────────────────────────────
-        $wp = [];
-        $report = [ 'passwords_carried' => 0, 'passwords_not_carried' => 0 ];
-        $person = static function ( ?int $userId, string $login, string $email ) use ( &$wp, $users, $carries, $can_verify_argon, &$report ): ?int {
+        $wp      = [];
+        $report  = [ 'passwords_carried' => 0, 'passwords_not_carried' => 0 ];
+        $taken   = [];   // logins and emails already given out in this file, lower-cased, so no two people can ever share one
+        $unique  = static function ( string $want, array &$seen ): string {
+            $n = $want;
+            for ( $i = 2; isset( $seen[ strtolower( $n ) ] ); $i++ ) {
+                $n = $want . '-' . $i;
+            }
+            $seen[ strtolower( $n ) ] = true;
+
+            return $n;
+        };
+        $logins  = [];
+        $emails  = [];
+        /** The plugin's own rules: staff number with / as . (staff); admission number as it is (students); WordPress then strips what it cannot keep. */
+        $loginOf = static fn ( string $kind, string $number ): string => $kind === 'staff'
+            ? self::wp_login( str_replace( '/', '.', $number ), 'staff' )
+            : self::wp_login( $number, $kind );
+        $person = static function ( ?int $userId, string $kind, string $number, string $email, int $recordId ) use ( &$wp, $users, $carries, $can_verify_argon, &$report, &$logins, &$emails, $unique, $loginOf ): ?int {
             if ( $userId === null || ! isset( $users[ $userId ] ) ) {
                 return null;
             }
-            $u    = $users[ $userId ];
-            $hash = (string) ( $u['password_hash'] ?? '' );
+            $u     = $users[ $userId ];
+            $hash  = (string) ( $u['password_hash'] ?? '' );
+            $login = $unique( $loginOf( $kind, $number ), $logins );
+            $real  = strtolower( trim( $email !== '' ? $email : (string) ( $u['email'] ?? '' ) ) );
+            if ( $real === '' || ! preg_match( '/^[^@\s]+@[^@\s]+\.[^@\s]+$/', $real ) || isset( $emails[ $real ] ) ) {
+                $real = $unique( ( $kind === 'guardian' ? 'guardian' . $recordId : self::slug( str_replace( '/', '-', $number ) ) . ( $kind === 'staff' ? '' : '' ) ) . '@' . ( $kind === 'student' ? 'students' : ( $kind === 'staff' ? 'staff' : 'guardians' ) ) . '.invalid', $emails );
+            } else {
+                $emails[ $real ] = true;
+            }
             $ok   = $carries && $hash !== '' && str_starts_with( $hash, '$argon2id$' ) && $can_verify_argon;
             $ok ? ++$report['passwords_carried'] : ++$report['passwords_not_carried'];
-            $wp[ $userId ] = [
-                'old_id' => $userId, 'user_login' => $login, 'user_email' => $email !== '' ? $email : self::s( $u['email'] ?? null ) ?? '',
-                'user_pass' => $ok ? $hash : '', 'display_name' => $login,
+            $record = [
+                'wp_user_id' => $userId, 'user_login' => $login, 'user_email' => $real,
+                'display_name' => $login, 'meta' => [ '_educbt_must_change_password' => '', '_educbt_school_id' => '', 'educbt_student_record_id' => '' ],
             ];
+            if ( $ok ) {
+                $record['user_pass'] = $hash;   // left out entirely when it cannot be used: the restorer then asks the person for a new password
+            }
+            $wp[ $userId ] = $record;
 
             return $userId;
         };
@@ -161,7 +233,7 @@ final class FromSaas {
                 $role    = 'teacher';
             }
             $number = self::s( $r['staff_number'] ?? null ) ?? 'STF' . $r['id'];
-            $uid    = $person( self::link( $r['user_id'] ?? null ), $number, (string) ( $r['email'] ?? '' ) );
+            $uid    = $person( self::link( $r['user_id'] ?? null ), 'staff', $number, (string) ( $r['email'] ?? '' ), (int) $r['id'] );
             $out['staff'][] = [
                 'id' => (int) $r['id'], 'school_id' => 0, 'staff_number' => $number, 'wp_user_id' => $uid, 'first_name' => self::s( $r['first_name'] ?? null ) ?? '-',
                 'last_name' => self::s( $r['last_name'] ?? null ) ?? '-', 'title' => self::s( $r['title'] ?? null ), 'gender' => self::s( $r['gender'] ?? null ),
@@ -191,7 +263,7 @@ final class FromSaas {
                 $notes[] = 'A student (' . trim( ( $r['first_name'] ?? '' ) . ' ' . ( $r['last_name'] ?? '' ) ) . ') has no admission number, so they were left out.';
                 continue;
             }
-            $uid   = $person( self::link( $r['user_id'] ?? null ), $adm, '' );
+            $uid   = $person( self::link( $r['user_id'] ?? null ), 'student', $adm, '', (int) $r['id'] );
             $first = self::s( $r['first_name'] ?? null ) ?? '-';
             $last  = self::s( $r['last_name'] ?? null ) ?? '-';
             $mid   = self::s( $r['middle_name'] ?? null );
@@ -211,10 +283,10 @@ final class FromSaas {
         foreach ( $rows( 'guardians' ) as $r ) {
             $name  = trim( (string) ( $r['full_name'] ?? '' ) );
             $parts = $name === '' ? [ 'Guardian ' . $r['id'] ] : preg_split( '/\s+/', $name, 2 );
-            $uid   = $person( self::link( $r['user_id'] ?? null ), self::s( $r['email'] ?? null ) ?? 'parent' . $r['id'], (string) ( $r['email'] ?? '' ) );
+            $uid   = $person( self::link( $r['user_id'] ?? null ), 'guardian', self::s( $r['email'] ?? null ) ?? 'parent' . $r['id'], (string) ( $r['email'] ?? '' ), (int) $r['id'] );
             $out['guardians'][] = [
                 'id' => (int) $r['id'], 'school_id' => 0, 'wp_user_id' => $uid, 'first_name' => $parts[0], 'last_name' => $parts[1] ?? '', 'email' => self::s( $r['email'] ?? null ),
-                'phone' => self::s( $r['phone'] ?? null ), 'invite_token' => null, 'invite_status' => 'none', 'status' => 'active',
+                'phone' => self::s( $r['phone'] ?? null ), 'invite_token' => '', 'invite_status' => 'none', 'status' => 'active',
             ];
         }
         $guardianIds = array_column( $out['guardians'], 'id' );
@@ -253,6 +325,13 @@ final class FromSaas {
             $out['student_subjects'][] = [ 'id' => (int) $r['id'], 'school_id' => 0, 'student_id' => (int) $r['student_id'], 'subject_id' => (int) $r['subject_id'], 'session_id' => (int) $r['session_id'] ];
         }
 
+        $currentSession = null;
+        foreach ( $out['academic_sessions'] as $x ) {
+            if ( $x['is_current'] ) {
+                $currentSession = $x['id'];
+            }
+        }
+        $currentSession ??= $sessionIds ? max( $sessionIds ) : null;
         $out['staff_assignments'] = [];
         foreach ( $rows( 'staff_assignments' ) as $r ) {
             $cls = self::link( $r['class_id'] ?? null );
@@ -264,8 +343,28 @@ final class FromSaas {
             }
             $out['staff_assignments'][] = [
                 'id' => (int) $r['id'], 'school_id' => 0, 'staff_id' => (int) $r['staff_id'], 'assignment_type' => (string) $r['assignment_type'],
-                'class_id' => $cls, 'subject_id' => $sub, 'status' => self::s( $r['status'] ?? null ) ?? 'active',
+                'class_id' => $cls, 'subject_id' => $sub, 'session_id' => $currentSession, 'status' => self::s( $r['status'] ?? null ) ?? 'active',
             ];
+        }
+        if ( $out['staff_assignments'] && $currentSession === null ) {
+            $notes[] = 'The platform keeps teaching duties without a session, the plugin needs one, and the file has no session at all, so the duties were left out.';
+            $out['staff_assignments'] = [];
+        } elseif ( $out['staff_assignments'] ) {
+            $notes[] = 'The plugin ties each teaching duty to a session; the platform does not, so each was placed in the current session.';
+        }
+
+        foreach ( self::EMPTY_TEXT as $table => $columns ) {
+            foreach ( $out[ $table ] as $i => $row ) {
+                foreach ( $columns as $col ) {
+                    $out[ $table ][ $i ][ $col ] = (string) ( $row[ $col ] ?? '' );
+                }
+            }
+        }
+
+        foreach ( array_keys( self::WIDTH ) as $table ) {
+            if ( isset( $out[ $table ] ) ) {
+                $out[ $table ] = self::fit( $table, $out[ $table ], $notes );
+            }
         }
 
         // ── What this phase did not translate: named, never silent ──
@@ -286,6 +385,57 @@ final class FromSaas {
             'credentials' => $report['passwords_carried'] > 0 ? Format::CREDENTIALS_HASHES : Format::CREDENTIALS_NONE,
             'report'      => $report + [ 'notes' => array_values( array_unique( $notes ) ), 'not_translated_yet' => $skipped ],
         ];
+    }
+
+    /** What WordPress itself would keep of a login: it drops slashes and anything it cannot store. The name is never empty. */
+    private static function wp_login( string $name, string $fallback ): string {
+        $clean = preg_replace( '/[^A-Za-z0-9 _.\-@]/', '', $name ) ?? '';
+        $clean = trim( $clean );
+
+        return $clean === '' ? $fallback : $clean;
+    }
+
+    /** A lower-case, dash-separated slug, as the plugin's own placeholder addresses are. */
+    private static function slug( string $text ): string {
+        $slug = strtolower( trim( (string) preg_replace( '/[^a-zA-Z0-9]+/', '-', $text ), '-' ) );
+
+        return $slug === '' ? 'user' : $slug;
+    }
+
+    /**
+     * Fit every width-limited column of a table's rows. Nothing is trimmed unless it is genuinely too long, and each trim is listed so the
+     * school can see it. A host in non-strict mode would otherwise cut the text silently.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @param list<string>              $notes
+     * @return list<array<string,mixed>>
+     */
+    private static function fit( string $table, array $rows, array &$notes ): array {
+        foreach ( $rows as $i => $row ) {
+            foreach ( self::WIDTH[ $table ] ?? [] as $col => $max ) {
+                $v = $row[ $col ] ?? null;
+                if ( is_string( $v ) && mb_strlen( $v ) > $max ) {
+                    $rows[ $i ][ $col ] = mb_substr( $v, 0, $max );
+                    $notes[]            = "In {$table}, the {$col} \"" . mb_substr( $v, 0, 30 ) . "...\" is longer than the plugin can hold ({$max} characters), so it was shortened.";
+                }
+            }
+        }
+
+        return $rows;
+    }
+
+    /** A short upper-case code from a name, for the plugin columns that need one the platform does not have. */
+    private static function code_of( string $name, int $max, array &$seen ): string {
+        $base = strtoupper( (string) preg_replace( '/[^A-Za-z0-9]+/', '', $name ) );
+        $base = $base === '' ? 'X' : substr( $base, 0, $max );
+        $code = $base;
+        for ( $i = 2; isset( $seen[ $code ] ); $i++ ) {
+            $suffix = (string) $i;
+            $code   = substr( $base, 0, $max - strlen( $suffix ) ) . $suffix;
+        }
+        $seen[ $code ] = true;
+
+        return $code;
     }
 
     private static function s( $v ): ?string {
