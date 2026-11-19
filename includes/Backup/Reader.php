@@ -177,6 +177,74 @@ final class Reader {
      *
      * @return \Generator<int,string>
      */
+    /**
+     * Records from a position onwards, each paired with the position just after it. A restore that continues in a later
+     * request resumes here instead of reading the file from the start.
+     *
+     * A position is only ever one this method handed out earlier (the end of a line). The first line after jumping is
+     * checked to be a complete record, so a wrong position fails loudly instead of silently reading from the middle of one.
+     *
+     * @return \Generator<int,array{0:array<string,mixed>,1:int}>
+     * @throws FormatError
+     */
+    public static function records_from( string $path, int $offset ): \Generator {
+        $h = @gzopen( $path, 'rb' );
+
+        if ( $h === false ) {
+            throw new FormatError( 'The file is damaged and could not be opened. Download the backup again.' );
+        }
+
+        try {
+            $first = true;
+
+            if ( $offset > 0 && gzseek( $h, $offset ) !== 0 ) {
+                throw new FormatError( 'The restore could not continue where it stopped. Start it again.' );
+            }
+
+            $number = 0;
+            $buffer = '';
+
+            while ( ! gzeof( $h ) ) {
+                $piece = @gzgets( $h, 1048576 );
+
+                if ( $piece === false ) {
+                    if ( gzeof( $h ) ) {
+                        break;
+                    }
+
+                    throw new FormatError( 'The file is damaged and could not be opened. Download the backup again.' );
+                }
+
+                $buffer .= $piece;
+
+                if ( strlen( $buffer ) > Format::MAX_LINE_BYTES ) {
+                    throw new FormatError( 'The file is not a school backup: a single record is far too large.' );
+                }
+
+                if ( substr( $buffer, -1 ) !== "\n" ) {
+                    continue;
+                }
+
+                try {
+                    $record = self::decode( $buffer, ++$number );
+                } catch ( FormatError $e ) {
+                    throw $first && $offset > 0 ? new FormatError( 'The restore could not continue where it stopped. Start it again.' ) : $e;
+                }
+
+                $first  = false;
+                $buffer = '';
+
+                yield $number => [ $record, (int) gztell( $h ) ];
+            }
+
+            if ( $buffer !== '' ) {
+                throw new FormatError( 'The backup is incomplete: it ends in the middle of a record. The download or upload was probably cut off.' );
+            }
+        } finally {
+            gzclose( $h );
+        }
+    }
+
     private static function lines( string $path ): \Generator {
         $h = @gzopen( $path, 'rb' );
 

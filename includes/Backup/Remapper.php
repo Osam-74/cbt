@@ -38,6 +38,39 @@ final class Remapper {
 
     public function __construct( private int $new_school_id ) {}
 
+    /**
+     * Everything this remembers, as plain data, so a restore that continues in a later request picks up exactly where it
+     * stopped. A lost or wrong id here would silently point a record at the wrong parent, so import() refuses anything
+     * that is not the exact shape export() makes.
+     *
+     * @return array<string,mixed>
+     */
+    public function export(): array {
+        return [ 'v' => 1, 'school' => $this->new_school_id, 'ids' => $this->ids, 'users' => $this->users, 'files' => $this->files, 'dangling' => $this->dangling, 'deferred' => $this->deferred ];
+    }
+
+    /**
+     * @param array<string,mixed> $state from export()
+     * @throws FormatError
+     */
+    public function import( array $state ): void {
+        if ( ( $state['v'] ?? 0 ) !== 1 || (int) ( $state['school'] ?? -1 ) !== $this->new_school_id ) {
+            throw new FormatError( 'The restore in progress does not match this school. Start it again.' );
+        }
+
+        foreach ( [ 'ids', 'users', 'files', 'dangling', 'deferred' ] as $key ) {
+            if ( ! isset( $state[ $key ] ) || ! is_array( $state[ $key ] ) ) {
+                throw new FormatError( 'The restore in progress is damaged. Start it again.' );
+            }
+        }
+
+        $this->ids      = $state['ids'];
+        $this->users    = $state['users'];
+        $this->files    = $state['files'];
+        $this->dangling = $state['dangling'];
+        $this->deferred = $state['deferred'];
+    }
+
     /** @param callable(string,int):int $make table, old id => new id of a stand-in */
     public function on_missing_parent( callable $make ): void {
         $this->stand_in = $make;
