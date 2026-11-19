@@ -82,7 +82,8 @@ ok( 'and each such person is told to choose a password at first sign-in', $u3 &&
 // ── all or nothing: break the restore half way and check NOTHING remains
 $schools1 = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}schools" ); $users1 = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->users}" );
 $rows1 = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}assessment_scores" ); $n = 0;
-add_filter( 'query', function ( $q ) use ( &$n ) { if ( stripos( $q, 'INSERT INTO' ) === 0 && strpos( $q, 'educbt_assessment_scores' ) !== false && ++$n === 40 ) { throw new \RuntimeException( 'simulated failure' ); } return $q; } );
+// Fail on the 60th write into the school's own tables, whatever shape the writes take (single rows or batches).
+add_filter( 'query', function ( $q ) use ( &$n, $pre ) { if ( stripos( $q, 'INSERT INTO' ) === 0 && strpos( $q, $pre ) !== false && ++$n === 60 ) { throw new \RuntimeException( 'simulated failure' ); } return $q; } );
 $msg = ''; try { ( new Restorer( $wpdb ) )->restore( "$tmp-pw.gz" ); } catch ( FormatError $e ) { $msg = $e->getMessage(); } remove_all_filters( 'query' );
 ok( 'a failure half way is reported in plain words and says nothing was changed', $msg !== '' && strpos( $msg, 'nothing was changed' ) !== false, $msg );
 ok( 'and NOTHING was left behind: no school, no accounts, no rows', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}schools" ) === $schools1 && (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->users}" ) === $users1 && (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pre}assessment_scores" ) === $rows1 );

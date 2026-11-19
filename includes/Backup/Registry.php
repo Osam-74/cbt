@@ -149,5 +149,52 @@ final class Registry {
      * Columns that hold a user's password material or live session. Listed so the exporter can prove it
      * never writes them, whatever the table is.
      */
+    /**
+     * Tables that no other table points at. Their new ids never have to be remembered, so their rows can be added many
+     * at a time. This is where nearly all the volume is (activity logs, scores, results, answers).
+     *
+     * @return array<string,true>
+     */
+    public static function leaves(): array {
+        static $leaves = null;
+
+        if ( $leaves !== null ) {
+            return $leaves;
+        }
+
+        $tables  = self::tables();
+        $pointed = [];
+
+        foreach ( $tables as $def ) {
+            foreach ( $def['cols'] as $rule ) {
+                if ( isset( $rule['table'] ) ) {
+                    $pointed[ $rule['table'] ] = true;   // ref, ids
+                }
+            }
+            if ( isset( $def['via']['table'] ) ) {
+                $pointed[ $def['via']['table'] ] = true;
+            }
+        }
+
+        $leaves = [];
+        foreach ( array_keys( $tables ) as $name ) {
+            if ( ! isset( $pointed[ $name ] ) && ! self::has_self_link( $tables[ $name ], $name ) ) {
+                $leaves[ $name ] = true;
+            }
+        }
+
+        return $leaves;
+    }
+
+    private static function has_self_link( array $def, string $name ): bool {
+        foreach ( $def['cols'] as $rule ) {
+            if ( ( $rule['table'] ?? '' ) === $name ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public const FORBIDDEN_COLUMNS = [ 'user_pass', 'user_activation_key', 'session_tokens', 'two_factor_secret', 'totp_secret' ];
 }

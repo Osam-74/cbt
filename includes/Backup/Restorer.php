@@ -300,10 +300,19 @@ final class Restorer {
         return (int) $this->db->insert_id;
     }
 
+    /** Rows per multi-row insert. Large enough to be fast, small enough to stay under the database's packet limit. */
+    private const BATCH_ROWS  = 400;
+    private const BATCH_BYTES = 512 * 1024;
+
     /** @param array<string,array<string,mixed>> $tables */
     private function insert_rows( string $path, string $prefix, array $tables, Remapper $remap ): void {
         // The file lists tables in the order they were exported, which is the Registry's insert order, so every
         // row's references already exist when it arrives.
+        $leaves = Registry::leaves();
+        $batch  = [];      // rows waiting to be written, for ONE leaf table
+        $bytes  = 0;
+        $in     = '';
+
         foreach ( Reader::records( $path ) as $record ) {
             if ( ( $record['t'] ?? '' ) !== 'row' ) {
                 continue;
@@ -315,11 +324,32 @@ final class Restorer {
                 throw new FormatError( "The backup mentions a table this version does not know ({$table})." );
             }
 
+            // A different table starts: write what is waiting first, so nothing later can need a row still in memory.
+            if ( $in !== $table && $batch ) {
+                $this->flush( $prefix, $in, $batch );
+                $batch = [];
+                $bytes = 0;
+            }
+            $in = $table;
+
             $def  = $tables[ $table ];
             $data = (array) ( $record['data'] ?? [] );
             $old  = (int) ( $data['id'] ?? 0 );
             $row  = $remap->row( $table, $def, $data );
             $row  = $this->avoid_site_wide_collisions( $prefix, $table, $row );
+
+            if ( isset( $leaves[ $table ] ) ) {
+                $batch[] = $row;
+                $bytes  += strlen( (string) wp_json_encode( $row ) );
+
+                if ( count( $batch ) >= self::BATCH_ROWS || $bytes >= self::BATCH_BYTES ) {
+                    $this->flush( $prefix, $table, $batch );
+                    $batch = [];
+                    $bytes = 0;
+                }
+
+                continue;
+            }
 
             $ok = $this->db->insert( $prefix . $table, $row );
 
@@ -333,6 +363,61 @@ final class Restorer {
 
             $this->report['tables'][ $table ] = ( $this->report['tables'][ $table ] ?? 0 ) + 1;
         }
+
+        if ( $batch ) {
+            $this->flush( $prefix, $in, $batch );
+        }
+    }
+
+    /**
+     * Write many rows of one table in a single statement. All rows of a table have the same columns (the Remapper builds
+     * them the same way), which is checked rather than assumed.
+     *
+     * @param array<int,array<string,mixed>> $rows
+     */
+    private function flush( string $prefix, string $table, array $rows ): void {
+        $columns = array_keys( $rows[0] );
+
+        foreach ( $rows as $row ) {
+            if ( array_keys( $row ) !== $columns ) {
+                // Rows of differing shape cannot share a statement: write them one at a time instead.
+                foreach ( $rows as $one ) {
+                    if ( $this->db->insert( $prefix . $table, $one ) === false ) {
+                        throw new FormatError( "A record in {$table} could not be added: " . $this->db->last_error );
+                    }
+                }
+                $this->report['tables'][ $table ] = ( $this->report['tables'][ $table ] ?? 0 ) + count( $rows );
+
+                return;
+            }
+        }
+
+        $marks  = [];
+        $values = [];
+
+        foreach ( $rows as $row ) {
+            $one = [];
+
+            foreach ( $row as $value ) {
+                if ( $value === null ) {
+                    $one[] = 'NULL';
+                } else {
+                    $one[]    = '%s';
+                    $values[] = is_bool( $value ) ? (int) $value : (string) $value;
+                }
+            }
+
+            $marks[] = '(' . implode( ',', $one ) . ')';
+        }
+
+        $list = '`' . implode( '`,`', array_map( static fn ( $c ) => str_replace( '`', '', (string) $c ), $columns ) ) . '`';
+        $sql  = "INSERT INTO `{$prefix}{$table}` ({$list}) VALUES " . implode( ',', $marks );
+
+        if ( $this->db->query( $values ? $this->db->prepare( $sql, $values ) : $sql ) === false ) {
+            throw new FormatError( "Records in {$table} could not be added: " . $this->db->last_error );
+        }
+
+        $this->report['tables'][ $table ] = ( $this->report['tables'][ $table ] ?? 0 ) + count( $rows );
     }
 
     /**
