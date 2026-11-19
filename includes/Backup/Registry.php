@@ -19,6 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *   user    a WordPress user id: remapped to the NEW WordPress user created on restore.
  *   file    a URL to a file in wp-content/uploads: the file is embedded in the backup and re-saved.
  *   strip   a credential or live token: replaced with a fixed value, never carried.
+ *   fresh   a live token that must be unique: replaced with a NEW random value, never carried.
  *   ids     a JSON list of ids of another table, remapped inside the JSON.
  *
  * ORDER IS INSERT ORDER: every table appears after every table it references. A test proves this.
@@ -94,10 +95,10 @@ final class Registry {
             'exam_timetables'       => [ 'about' => 'Exam timetable (original)', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'exam_id' => $ref( 'exams', true ) ] ],
 
             // ── Sittings and results ───────────────────────────────────
-            'attempts'              => [ 'about' => 'Student exam sittings', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'paper_id' => $ref( 'exam_papers' ), 'student_id' => $ref( 'students' ), 'enrollment_id' => $ref( 'enrollments', true ), 'question_order' => $ids( 'questions' ), 'session_token' => [ 'rule' => 'strip', 'value' => '' ], 'legacy_attempt_id' => [ 'rule' => 'clear' ] ] ],
+            'attempts'              => [ 'about' => 'Student exam sittings', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'paper_id' => $ref( 'exam_papers' ), 'student_id' => $ref( 'students' ), 'enrollment_id' => $ref( 'enrollments', true ), 'question_order' => $ids( 'questions' ), 'session_token' => [ 'rule' => 'fresh' ], 'legacy_attempt_id' => [ 'rule' => 'clear' ] ] ],
             'attempt_answers'       => [ 'about' => 'Answers given in each sitting', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'attempt_id' => $ref( 'attempts' ), 'question_id' => $ref( 'questions' ), 'option_id' => $ref( 'question_options', true ) ] ],
             'attempt_events'        => [ 'about' => 'Integrity events during sittings', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'attempt_id' => $ref( 'attempts' ) ] ],
-            'exam_attempts'         => [ 'about' => 'Student sittings (original)', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'exam_id' => $ref( 'exams' ), 'student_id' => $ref( 'students' ), 'question_order' => $ids( 'questions' ), 'session_key' => [ 'rule' => 'strip', 'value' => '' ] ] ],
+            'exam_attempts'         => [ 'about' => 'Student sittings (original)', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'exam_id' => $ref( 'exams' ), 'student_id' => $ref( 'students' ), 'question_order' => $ids( 'questions' ), 'session_key' => [ 'rule' => 'fresh' ] ] ],
             'exam_integrity_events' => [ 'about' => 'Integrity events (original)', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'attempt_id' => $ref( 'exam_attempts', true ), 'exam_id' => $ref( 'exams', true ), 'student_id' => $ref( 'students', true ) ] ],
             'results'               => [ 'about' => 'Results (original)', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'exam_id' => $ref( 'exams', true ), 'exam_attempt_id' => $ref( 'exam_attempts', true ), 'student_id' => $ref( 'students' ) ] ],
             'assessment_scores'     => [ 'about' => 'CA and exam scores', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'student_id' => $ref( 'students' ), 'subject_id' => $ref( 'subjects_v2' ), 'class_id' => $ref( 'classes', true ), 'session_id' => $ref( 'academic_sessions' ), 'term_id' => $ref( 'terms' ), 'component_id' => $ref( 'assessment_components' ), 'attempt_id' => $ref( 'attempts', true ), 'entered_by' => $user() ] ],

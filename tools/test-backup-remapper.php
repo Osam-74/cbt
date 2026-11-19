@@ -26,9 +26,10 @@ $r->learn( 'academic_sessions', 5, 905 );
 $term = $r->row( 'terms', $T['terms'], [ 'id' => 9, 'school_id' => 1, 'session_id' => 5, 'name' => 'First' ] );
 ok( 'a link to another table is translated to the NEW id', $term['session_id'] === 905 );
 // ref, required, missing from the file: must refuse, never keep the stale id
-$msg = refuses( fn() => $r->row( 'terms', $T['terms'], [ 'id' => 10, 'school_id' => 1, 'session_id' => 4242 ] ) );
-ok( 'a required link to a record that is not in the file REFUSES the backup', $msg !== null && strpos( $msg, 'terms.session_id' ) !== false, (string) $msg );
-ok( 'the refusal never leaves a stale id behind (nothing is returned)', $msg !== null );
+$kept = $r->row( 'terms', $T['terms'], [ 'id' => 10, 'school_id' => 1, 'session_id' => 4242, 'title' => 'Orphan term' ] );
+ok( 'a REQUIRED link to a record not in the file keeps the row (it is the school\'s data)', $kept['title'] === 'Orphan term' );
+ok( 'but never keeps the stale id: it becomes "none" (0)', $kept['session_id'] === 0 );
+ok( 'and it is reported, summarised per column', $r->dangling() === [ 'terms.session_id -> academic_sessions' => 1 ], json_encode( $r->dangling() ) );
 
 // ref, optional
 $cl = $r->row( 'class_levels', $T['class_levels'], [ 'id' => 1, 'school_id' => 1, 'next_level_id' => 0 ] );
@@ -73,7 +74,9 @@ $r->learn( 'exams', 1, 301 ); $r->learn( 'students', 1, 401 );
 $ea = $r->row( 'exam_attempts', $T['exam_attempts'], [ 'id' => 1, 'school_id' => 1, 'exam_id' => 1, 'student_id' => 1, 'question_order' => '[12,11,99]', 'session_key' => 'live' ] );
 ok( 'a JSON list of question ids is translated, keeping the order', strpos( $ea['question_order'], '212,211' ) !== false || $ea['question_order'] === '[212,211]', $ea['question_order'] );
 ok( 'an id in the list that is not in the file is DROPPED, never left pointing at another school', $ea['question_order'] === '[212,211]', $ea['question_order'] );
-ok( 'a live session key is never carried', $ea['session_key'] === '' );
+ok( 'a live session key is never carried, and is replaced by a NEW random value', $ea['session_key'] !== 'live' && strlen( $ea['session_key'] ) === 40 );
+$ea2 = $r->row( 'exam_attempts', $T['exam_attempts'], [ 'id' => 9, 'school_id' => 1, 'exam_id' => 1, 'student_id' => 1, 'question_order' => '', 'session_key' => 'live' ] );
+ok( 'two rows never get the same replacement (the column is unique)', $ea2['session_key'] !== $ea['session_key'] );
 ok( 'an empty list stays empty', $r->row( 'exam_attempts', $T['exam_attempts'], [ 'id' => 2, 'school_id' => 1, 'exam_id' => 1, 'student_id' => 1, 'question_order' => '', 'session_key' => '' ] )['question_order'] === '' );
 ok( 'text that is not a list is left untouched, not damaged', $r->row( 'exam_attempts', $T['exam_attempts'], [ 'id' => 3, 'school_id' => 1, 'exam_id' => 1, 'student_id' => 1, 'question_order' => 'not json', 'session_key' => '' ] )['question_order'] === 'not json' );
 
@@ -98,7 +101,7 @@ ok( 'a second restore starts with no memory of the first', $r2->new_id( 'academi
 
 // every rule kind in the registry is handled by the engine
 $kinds = []; foreach ( $T as $t => $d ) { foreach ( $d['cols'] as $c => $rule ) { $kinds[ $rule['rule'] ] = true; } }
-$handled = [ 'pk', 'school', 'strip', 'clear', 'ref', 'user', 'file', 'ids', 'userids' ];
+$handled = [ 'pk', 'school', 'strip', 'fresh', 'clear', 'ref', 'user', 'file', 'ids', 'userids' ];
 ok( 'the registry uses no rule kind the engine does not know', array_diff( array_keys( $kinds ), $handled ) === [], implode( ',', array_diff( array_keys( $kinds ), $handled ) ) );
 
 echo "\n" . ( $fail ? 'FAILED' : 'OK' ) . ": $pass passed, $fail failed\n";

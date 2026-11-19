@@ -27,10 +27,21 @@ final class Remapper {
     /** @var array<string,string> old file URL => new file URL */
     private array $files = [];
 
+    /** @var array<int,array{0:string,1:string,2:string,3:int}> links that pointed at a record missing from the file: table, column, target table, old id */
+    private array $dangling = [];
+
     /** Self-references that could not be translated yet (the parent comes later): table => [ [ old row id, column, old target ], ... ] */
     private array $deferred = [];
 
+    /** @var (callable(string,int):int)|null makes (once) a stand-in record for a parent that is missing from the file */
+    private $stand_in = null;
+
     public function __construct( private int $new_school_id ) {}
+
+    /** @param callable(string,int):int $make table, old id => new id of a stand-in */
+    public function on_missing_parent( callable $make ): void {
+        $this->stand_in = $make;
+    }
 
     public function learn( string $table, int $old_id, int $new_id ): void {
         $this->ids[ $table ][ $old_id ] = $new_id;
@@ -42,6 +53,22 @@ final class Remapper {
 
     public function learn_file( string $old_url, string $new_url ): void {
         $this->files[ $old_url ] = $new_url;
+    }
+
+    /**
+     * Links that pointed at nothing in the file and were set to "none". Summarised per column so a large school does not
+     * produce a page of text.
+     *
+     * @return array<string,int> "table.column -> target table" => number of rows
+     */
+    public function dangling(): array {
+        $out = [];
+        foreach ( $this->dangling as [ $table, $column, $target ] ) {
+            $key         = "{$table}.{$column} -> {$target}";
+            $out[ $key ] = ( $out[ $key ] ?? 0 ) + 1;
+        }
+
+        return $out;
     }
 
     public function new_id( string $table, int $old_id ): ?int {
@@ -81,6 +108,14 @@ final class Remapper {
                     }
                     break;
 
+                case 'fresh':
+                    // The old token is never carried. The column is unique, so a fixed blank would collide: each row gets its own
+                    // new random value, which authenticates nobody (the sitting it belonged to is over).
+                    if ( $has ) {
+                        $row[ $column ] = bin2hex( random_bytes( 20 ) );
+                    }
+                    break;
+
                 case 'clear':
                     if ( $has ) {
                         $row[ $column ] = is_int( $row[ $column ] ) || ctype_digit( (string) $row[ $column ] ) ? 0 : null;
@@ -111,7 +146,13 @@ final class Remapper {
                         $row[ $column ] = null;   // an optional link to something not in the file: empty, never a stale id
                         break;
                     }
-                    throw new FormatError( "The backup is inconsistent: {$table}.{$column} points at a {$rule['table']} record (#{$old}) that is not in the file." );
+                    // A required link whose target is not in the file: the source site already had a dangling link (a parent
+                    // deleted while its children were left behind). The row is the school's data and must not be lost, and the
+                    // old id must never be kept (it would point at another school's record here). It becomes "none" (0, the
+                    // plugin's own convention) and is reported so the person knows.
+                    $this->dangling[] = [ $table, $column, $rule['table'], $old ];
+                    $row[ $column ]   = $this->stand_in !== null ? ( $this->stand_in )( $rule['table'], $old ) : 0;
+                    break;
 
                 case 'user':
                     if ( ! $has ) {
