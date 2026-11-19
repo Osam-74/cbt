@@ -2,10 +2,10 @@
 /**
  * who may download, the form fields, the file, and the activity log.
  *
- * Run on a site with the plugin active and at least one school with a few people:
+ * Run on a local site with the plugin active and at least one school with a few people:
  *   wp eval-file tools/test-backup-download.php
- * Needs a local site: it signs in as the administrator, a teacher and a student, and writes only to the
- * private temp folder (cleaned afterwards). It changes no school data; it adds activity-log lines.
+ * It signs in as the administrator and as each kind of school person (accounts it creates and removes itself) and
+ * writes only to the private temp folder. It changes no school data; it adds activity-log lines.
  */
 // Drives the REAL handler inside WordPress. wp_die is replaced so refusals can be observed instead of ending the process.
 use EduCBTPro\Admin\SchoolBackupController as C;
@@ -23,7 +23,7 @@ $as( 'DEMO2024001' );    ok( 'a student may not', C::can_download() === false );
 wp_set_current_user( 0 ); ok( 'a signed-out visitor may not', C::can_download() === false );
 
 // ── the handler itself, as a teacher: refused BEFORE any file is made
-$as( 'DSS001.STF.001' ); $_POST = [ 'school_id' => 1, '_wpnonce' => wp_create_nonce( C::ACTION . '_1' ) ];
+$as( 'DSS001.STF.001' ); $_POST = [ 'school_id' => 1, '_wpnonce' => wp_create_nonce( C::ACTION ) ];
 add_filter( 'wp_die_handler', function () { return function ( $msg, $title = '', $args = [] ) { throw new \RuntimeException( 'DIE:' . ( is_array( $args ) ? ( $args['response'] ?? '' ) : '' ) . ':' . wp_strip_all_tags( (string) $msg ) ); }; } );
 $before = $leftovers(); $died = '';
 try { ( new C() )->handle_download(); } catch ( \RuntimeException $e ) { $died = $e->getMessage(); }
@@ -38,9 +38,9 @@ ok( 'a forged nonce is refused', $died !== '' );
 $_POST = [ 'school_id' => 1 ]; $died = '';
 try { ( new C() )->handle_download(); } catch ( \RuntimeException $e ) { $died = $e->getMessage(); }
 ok( 'a missing nonce is refused', $died !== '' );
-$_POST = [ 'school_id' => 1, '_wpnonce' => wp_create_nonce( C::ACTION . '_2' ) ]; $died = '';
+$_POST = [ 'school_id' => 1, '_wpnonce' => wp_create_nonce( 'educbt_delete_school' ) ]; $died = '';
 try { ( new C() )->handle_download(); } catch ( \RuntimeException $e ) { $died = $e->getMessage(); }
-ok( 'a nonce made for a DIFFERENT school is refused', $died !== '' );
+ok( 'a token made for a DIFFERENT action (deleting a school) is refused', $died !== '' );
 ok( 'none of those refusals left a file behind', $leftovers() === $before );
 
 // ── building the file (the part the handler streams)

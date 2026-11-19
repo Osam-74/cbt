@@ -524,10 +524,7 @@ class PlatformAdminController {
                                 <th><?php esc_html_e( 'Actions', 'educbt-pro' ); ?></th>
                             </tr></thead>
                             <tbody>
-                            <?php
-                            // Records that belong to no school are only worth a question when the site has several schools.
-                            $unassigned = count( $schools ) > 1 ? ( new \EduCBTPro\Backup\Exporter( $GLOBALS['wpdb'] ) )->unassigned_records() : 0;
-                            foreach ( $schools as $school ) :
+                            <?php foreach ( $schools as $school ) :
                                 $sid = (int) $school['id']; ?>
                                 <tr>
                                     <td>
@@ -555,7 +552,6 @@ class PlatformAdminController {
                                             <?php wp_nonce_field( 'educbt_delete_school' ); ?>
                                             <button type="submit" class="button button-small" style="color:#a00;border-color:#a00">Delete</button>
                                         </form>
-                                        <?php \EduCBTPro\Admin\SchoolBackupController::render_form( $sid, $unassigned ); ?>
                                     </td>
                                 </tr>
                                 <tr id="sch-<?php echo esc_attr( (string) $sid ); ?>" style="display:none;background:#f6f7f7">

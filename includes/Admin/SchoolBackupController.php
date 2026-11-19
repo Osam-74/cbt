@@ -14,6 +14,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Download one school as a backup file. Platform owner only.
  *
+ * Lives on its own menu, "EduCBT Backup", separate from the Schools list: the owner picks a school from a list and
+ * downloads it. The menu and the download are gated by ONE function (can_download), so a school administrator, a
+ * principal or any other school role, none of whom hold manage_options, can neither see the menu nor post to the handler.
+ *
  * Exporting a school is read-only: nothing on the site changes. The file is built in a private temporary file, checked
  * by reading it back (the same reader the platform uses), streamed to the browser, and deleted whatever happens.
  *
@@ -23,10 +27,29 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class SchoolBackupController {
 
-    public const ACTION = 'educbt_download_school_backup';
+    public const ACTION    = 'educbt_download_school_backup';
+    public const MENU_SLUG = 'educbt-backup';
 
     public function init(): void {
+        add_action( 'admin_menu', [ $this, 'register_menu' ] );
         add_action( 'admin_post_' . self::ACTION, [ $this, 'handle_download' ] );
+    }
+
+    /** The menu is only added for someone who may use it: everyone else does not see it at all. */
+    public function register_menu(): void {
+        if ( ! self::can_download() ) {
+            return;
+        }
+
+        add_menu_page(
+            __( 'EduCBT Backup', 'educbt-pro' ),
+            __( 'EduCBT Backup', 'educbt-pro' ),
+            'manage_options',
+            self::MENU_SLUG,
+            [ $this, 'render_page' ],
+            'dashicons-download',
+            27
+        );
     }
 
     /** Whether this person may download a backup. Kept as one function so the screen and the handler cannot disagree. */
@@ -34,43 +57,80 @@ class SchoolBackupController {
         return current_user_can( 'manage_options' );
     }
 
-    /**
-     * The "Download backup" form for one school row. Printed inside the Actions cell.
-     *
-     * @param int $school_id          the school
-     * @param int $unassigned_records rows that belong to no school (only worth offering when the site has several schools)
-     */
-    public static function render_form( int $school_id, int $unassigned_records = 0 ): void {
-        $id = 'bk-' . $school_id;
+    /** The page: a list of schools, choose one, choose options, download. */
+    public function render_page(): void {
+        if ( ! self::can_download() ) {
+            wp_die( esc_html__( 'Permission denied.', 'educbt-pro' ), '', [ 'response' => 403 ] );
+        }
+
+        global $wpdb;
+        $p       = $wpdb->prefix . 'educbt_';
+        $schools = $wpdb->get_results( "SELECT id, school_name, school_code FROM {$p}schools ORDER BY school_name ASC", ARRAY_A ) ?: [];
+        $people  = static function ( string $table, int $sid ) use ( $wpdb, $p ): int {
+            return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$p}{$table} WHERE school_id = %d", $sid ) );
+        };
+
+        // Records that belong to no school are only worth a question when the site has several schools.
+        $unassigned = count( $schools ) > 1 ? ( new Exporter( $wpdb ) )->unassigned_records() : 0;
+        $id_ok      = isset( $_GET['school'] ) ? absint( $_GET['school'] ) : ( count( $schools ) === 1 ? (int) $schools[0]['id'] : 0 );
         ?>
-        <button type="button" class="button button-small"
-                onclick="var r=document.getElementById('<?php echo esc_attr( $id ); ?>');r.style.display=r.style.display==='none'?'block':'none';">
-            <?php esc_html_e( 'Backup', 'educbt-pro' ); ?>
-        </button>
-        <div id="<?php echo esc_attr( $id ); ?>" style="display:none;margin-top:8px;max-width:340px;padding:10px 12px;background:#fff;border:1px solid #c3c4c7;border-radius:4px">
-            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-                <input type="hidden" name="action" value="<?php echo esc_attr( self::ACTION ); ?>">
-                <input type="hidden" name="school_id" value="<?php echo esc_attr( (string) $school_id ); ?>">
-                <?php wp_nonce_field( self::ACTION . '_' . $school_id ); ?>
-                <p style="margin:0 0 8px"><strong><?php esc_html_e( 'Download this school', 'educbt-pro' ); ?></strong><br>
-                    <span class="description"><?php esc_html_e( 'Everything the school holds: people, classes, results, exams, question bank. Nothing is changed or removed here.', 'educbt-pro' ); ?></span></p>
-                <p style="margin:0 0 8px"><label>
-                    <input type="checkbox" name="keep_passwords" value="1">
-                    <?php esc_html_e( 'Keep passwords, so people can sign in with the ones they already have', 'educbt-pro' ); ?>
-                </label><br>
-                    <span class="description" style="color:#8a6d1f"><?php esc_html_e( 'The file then holds scrambled passwords and must be kept private. Leave this off if the file is only a record.', 'educbt-pro' ); ?></span></p>
-                <?php if ( $unassigned_records > 0 ) : ?>
-                    <p style="margin:0 0 8px"><label>
-                        <input type="checkbox" name="include_unassigned" value="1">
-                        <?php
-                        /* translators: %d: number of records */
-                        echo esc_html( sprintf( _n( 'Also include %d record that belongs to no school', 'Also include %d records that belong to no school', $unassigned_records, 'educbt-pro' ), $unassigned_records ) );
-                        ?>
-                    </label><br>
-                        <span class="description"><?php esc_html_e( 'This site has several schools, so these are never guessed. Tick it only if they are this school\'s.', 'educbt-pro' ); ?></span></p>
-                <?php endif; ?>
-                <button type="submit" class="button button-primary button-small"><?php esc_html_e( 'Download backup', 'educbt-pro' ); ?></button>
-            </form>
+        <div class="wrap">
+            <h1><?php esc_html_e( 'EduCBT Backup', 'educbt-pro' ); ?></h1>
+            <p class="description" style="max-width:720px">
+                <?php esc_html_e( 'Download a school as one file: its people, classes, results, exams and question bank. Choose a school from the list. Nothing on this site is changed or removed by a download.', 'educbt-pro' ); ?>
+            </p>
+
+            <?php if ( ! $schools ) : ?>
+                <div class="notice notice-info inline"><p><?php esc_html_e( 'There are no schools on this site yet.', 'educbt-pro' ); ?></p></div>
+            <?php else : ?>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" id="educbt-backup-form">
+                    <input type="hidden" name="action" value="<?php echo esc_attr( self::ACTION ); ?>">
+                    <?php wp_nonce_field( self::ACTION, '_wpnonce' ); ?>
+
+                    <table class="widefat striped" style="max-width:760px;margin-top:14px">
+                        <thead><tr>
+                            <th style="width:36px"></th>
+                            <th><?php esc_html_e( 'School', 'educbt-pro' ); ?></th>
+                            <th><?php esc_html_e( 'Code', 'educbt-pro' ); ?></th>
+                            <th><?php esc_html_e( 'Students', 'educbt-pro' ); ?></th>
+                            <th><?php esc_html_e( 'Staff', 'educbt-pro' ); ?></th>
+                        </tr></thead>
+                        <tbody>
+                        <?php foreach ( $schools as $school ) :
+                            $sid = (int) $school['id']; ?>
+                            <tr>
+                                <td><input type="radio" name="school_id" id="school-<?php echo esc_attr( (string) $sid ); ?>" value="<?php echo esc_attr( (string) $sid ); ?>" <?php checked( $id_ok, $sid ); ?> required></td>
+                                <td><label for="school-<?php echo esc_attr( (string) $sid ); ?>"><strong><?php echo esc_html( (string) $school['school_name'] ); ?></strong></label></td>
+                                <td><code><?php echo esc_html( (string) $school['school_code'] ); ?></code></td>
+                                <td><?php echo esc_html( (string) $people( 'students', $sid ) ); ?></td>
+                                <td><?php echo esc_html( (string) $people( 'staff', $sid ) ); ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+
+                    <div style="max-width:760px;margin-top:16px;padding:12px 14px;background:#fff;border:1px solid #c3c4c7;border-radius:4px">
+                        <p style="margin:0 0 6px"><label>
+                            <input type="checkbox" name="keep_passwords" value="1">
+                            <strong><?php esc_html_e( 'Keep passwords, so people can sign in with the ones they already have', 'educbt-pro' ); ?></strong>
+                        </label></p>
+                        <p class="description" style="margin:0 0 4px;color:#8a6d1f"><?php esc_html_e( 'The file then holds scrambled passwords and must be kept private. Leave this off if the file is only a record.', 'educbt-pro' ); ?></p>
+
+                        <?php if ( $unassigned > 0 ) : ?>
+                            <p style="margin:12px 0 4px"><label>
+                                <input type="checkbox" name="include_unassigned" value="1">
+                                <?php
+                                /* translators: %d: number of records */
+                                echo esc_html( sprintf( _n( 'Also include %d record that belongs to no school', 'Also include %d records that belong to no school', $unassigned, 'educbt-pro' ), $unassigned ) );
+                                ?>
+                            </label></p>
+                            <p class="description" style="margin:0"><?php esc_html_e( 'This site has several schools, so these are never guessed. Tick it only if they are this school\'s.', 'educbt-pro' ); ?></p>
+                        <?php endif; ?>
+                    </div>
+
+                    <p style="margin-top:16px"><button type="submit" class="button button-primary"><?php esc_html_e( 'Download backup', 'educbt-pro' ); ?></button></p>
+                </form>
+            <?php endif; ?>
         </div>
         <?php
     }
@@ -80,8 +140,8 @@ class SchoolBackupController {
             wp_die( esc_html__( 'Permission denied.', 'educbt-pro' ), '', [ 'response' => 403 ] );
         }
 
+        check_admin_referer( self::ACTION );
         $school_id = absint( $_POST['school_id'] ?? 0 );
-        check_admin_referer( self::ACTION . '_' . $school_id );
 
         $keep_passwords = ! empty( $_POST['keep_passwords'] );
         $unassigned     = ! empty( $_POST['include_unassigned'] );

@@ -2,23 +2,23 @@
 /**
  * the real handler end to end: refusals, passwords off by default, damaged and failing exports.
  *
- * Run on a site with the plugin active and at least one school with a few people:
+ * Run on a local site with the plugin active and at least one school with a few people:
  *   wp eval-file tools/test-backup-download-handler.php
- * Needs a local site: it signs in as the administrator, a teacher and a student, and writes only to the
- * private temp folder (cleaned afterwards). It changes no school data; it adds activity-log lines.
+ * It signs in as the administrator and as each kind of school person (accounts it creates and removes itself) and
+ * writes only to the private temp folder. It changes no school data; it adds activity-log lines.
  */
 // Handler-level tests: run the REAL handler in a child process per scenario (it ends in exit), and inspect what came out.
 global $pass, $fail; $pass = 0; $fail = 0;
 function ok( $name, $cond, $extra = '' ) { global $pass, $fail; if ( $cond ) { $pass++; echo "PASS  $name\n"; } else { $fail++; echo "FAIL  $name $extra\n"; } }
 define( 'WPROOT', rtrim( ABSPATH, '/' ) );
 /** Run the handler as $who with $post fields; return [body, tempFilesLeft]. */
-function drive( string $who, array $post, string $nonce_for = '1', bool $send_nonce = true, array $env = [] ): array {
+function drive( string $who, array $post, string $nonce_for = 'educbt_download_school_backup', bool $send_nonce = true, array $env = [] ): array {
     $root = WPROOT;
     $script = "<?php error_reporting(E_ALL & ~E_DEPRECATED); require '$root/wp-load.php';
 add_filter('wp_die_handler', function(){ return function(\$m){ echo 'WPDIE: '.wp_strip_all_tags(is_wp_error(\$m)?\$m->get_error_message():(string)\$m); exit; }; });
 \$u = get_user_by('login', getenv('WHO')); \$tok = WP_Session_Tokens::get_instance(\$u->ID)->create(time()+3600);
 \$_COOKIE[LOGGED_IN_COOKIE] = wp_generate_auth_cookie(\$u->ID, time()+3600, 'logged_in', \$tok); wp_set_current_user(\$u->ID);
-\$_POST = json_decode(getenv('POST'), true); if (getenv('SEND_NONCE')==='1') \$_POST['_wpnonce'] = wp_create_nonce('educbt_download_school_backup_'.getenv('NONCE_FOR'));
+\$_POST = json_decode(getenv('POST'), true); if (getenv('SEND_NONCE')==='1') \$_POST['_wpnonce'] = wp_create_nonce(getenv('NONCE_FOR'));
 if (getenv('EDUCBT_TEST_DAMAGE')) { eval('namespace EduCBTPro\\\\Backup; final class Reader { public static function verify(string \$p): array { throw new FormatError(\"The backup is incomplete: it ends in the middle of a record.\"); } }'); }
 \$_REQUEST = \$_POST; (new \\EduCBTPro\\Admin\\SchoolBackupController())->handle_download();";
     $f = tempnam( sys_get_temp_dir(), 'drv' ) . '.php'; file_put_contents( $f, $script );
@@ -49,11 +49,11 @@ ok( 'a teacher gets the refusal page, never a file', strpos( $b, 'WPDIE:' ) === 
 [ $b ] = drive( 'DEMO2024001', [ 'school_id' => 1 ] );
 ok( 'a student gets the refusal page, never a file', strpos( $b, 'WPDIE:' ) === 0 );
 
-[ $b, $left ] = drive( 'admin', [ 'school_id' => 1 ], '1', false );
+[ $b, $left ] = drive( 'admin', [ 'school_id' => 1 ], 'educbt_download_school_backup', false );
 ok( 'no nonce: refused, no file', strpos( $b, 'WPDIE:' ) === 0 && $left === 0, substr( $b, 0, 60 ) );
-[ $b, $left ] = drive( 'admin', [ 'school_id' => 1 ], '2' );
-ok( 'a nonce made for ANOTHER school does not unlock this one', strpos( $b, 'WPDIE:' ) === 0 && $left === 0, substr( $b, 0, 60 ) );
-[ $b ] = drive( 'admin', [ 'school_id' => 999 ], '999' );
+[ $b, $left ] = drive( 'admin', [ 'school_id' => 1 ], 'educbt_delete_school' );
+ok( 'a token made for ANOTHER action does not unlock a download', strpos( $b, 'WPDIE:' ) === 0 && $left === 0, substr( $b, 0, 60 ) );
+[ $b ] = drive( 'admin', [ 'school_id' => 999 ] );
 ok( 'a school that does not exist: a plain refusal, no file', strpos( $b, 'WPDIE:' ) === 0 && strpos( $b, 'not found' ) !== false, substr( $b, 0, 80 ) );
 
 // A failing export must leave nothing behind and never hand over half a file.
@@ -73,7 +73,7 @@ file_put_contents( $dmg, "<?php add_action('shutdown', function(){}); \$GLOBALS[
 @unlink( $dmg );
 // Simulate damage by wrapping the verify step: replace Reader with a failing one is not possible, so truncate in a loop-free way:
 // run the handler with an env flag that makes SchoolBackupController::build truncate after export.
-[ $b, $left ] = drive( 'admin', [ 'school_id' => 1 ], '1', true, [ 'EDUCBT_TEST_DAMAGE' => '1' ] );
+[ $b, $left ] = drive( 'admin', [ 'school_id' => 1 ], 'educbt_download_school_backup', true, [ 'EDUCBT_TEST_DAMAGE' => '1' ] );
 ok( 'a damaged finished file is refused, never handed over', strpos( $b, 'WPDIE:' ) === 0 && $hashes( $b ) === 0 && strlen( $b ) < 600, substr( preg_replace( '/[^\x20-\x7e]/', '.', $b ), 0, 100 ) );
 ok( 'and the damaged file is deleted', $left === 0, "left=$left " . implode( ',', array_map( 'basename', glob( WPROOT . '/wp-content/uploads/educbt-private/backup-tmp/*.gz' ) ) ) . ' ' . substr( $b, 0, 80 ) );
 echo "\n" . ( $fail ? 'FAILED' : 'OK' ) . ": $pass passed, $fail failed\n";
