@@ -499,13 +499,30 @@ final class FromSaas {
                 'session_id' => (int) $r['session_id'], 'term_id' => (int) $r['term_id'], 'ca_total' => round( (float) $r['ca_total'], 2 ), 'exam_total' => round( (float) $r['exam_total'], 2 ),
                 'total' => round( (float) $r['total'], 2 ), 'grade' => '', 'remark' => '', 'subject_position' => (int) ( $r['subject_position'] ?? 0 ),
                 'class_average' => round( array_sum( $all ) / count( $all ), 2 ), 'highest_in_class' => round( max( $all ), 2 ), 'lowest_in_class' => round( min( $all ), 2 ),
-                'teacher_remark' => '', 'status' => self::RESULT_STATE[ (string) ( $r['state'] ?? 'compiled' ) ] ?? 'compiled', 'computed_at' => self::d( $r['compiled_at'] ?? null ) ];
+                'teacher_remark' => self::is_incomplete( $r ) ? 'Incomplete: a score was missing when this result was compiled.' : '', 'status' => self::RESULT_STATE[ (string) ( $r['state'] ?? 'compiled' ) ] ?? 'compiled', 'computed_at' => self::d( $r['compiled_at'] ?? null ) ];
+        }
+        $incomplete = count( array_filter( $rows( 'subject_results' ), static fn ( array $r ): bool => self::is_incomplete( $r ) ) );
+        if ( $incomplete ) {
+            $notes[] = "$incomplete compiled result(s) were marked incomplete on the platform (a score was missing). The plugin has no such mark and grades whatever total exists, so each carries a note in its remark box.";
         }
         if ( $dropped ) {
             $notes[] = "$dropped compiled subject result(s) pointed at something not in the file and were left out.";
         }
 
-        // ── term results: remarks, attendance and the approval trail
+        // ── term results: remarks, attendance and the approval trail. The platform leaves a summary's totals at zero and keeps the figures on the
+        // subject results, so a total, average, subject count and position are worked out from those when the summary has none.
+        $perTerm = [];
+        foreach ( $out['subject_results'] as $sr ) {
+            $perTerm[ $sr['student_id'] . '|' . $sr['term_id'] ][] = (float) $sr['total'];
+        }
+        $termTotals = [];
+        foreach ( $perTerm as $key => $list ) {
+            $termTotals[ $key ] = array_sum( $list );
+        }
+        $rankIn = [];
+        foreach ( $rows( 'term_summaries' ) as $r ) {
+            $rankIn[ (int) $r['term_id'] . '|' . (int) ( $classOf[ (int) $r['student_id'] ][ (int) $r['session_id'] ] ?? 0 ) ][] = $termTotals[ (int) $r['student_id'] . '|' . (int) $r['term_id'] ] ?? 0.0;
+        }
         $dropped = 0;
         foreach ( $rows( 'term_summaries' ) as $r ) {
             $cls = $classOf[ (int) $r['student_id'] ][ (int) $r['session_id'] ] ?? ( isset( $r['class_id'] ) ? (int) $r['class_id'] : null );
@@ -513,9 +530,15 @@ final class FromSaas {
                 $dropped++;
                 continue;
             }
+            $key     = (int) $r['student_id'] . '|' . (int) $r['term_id'];
+            $offered = (int) ( $r['subjects_offered'] ?? 0 ) ?: count( $perTerm[ $key ] ?? [] );
+            $total   = (float) ( $r['total_score'] ?? 0 ) ?: (float) ( $termTotals[ $key ] ?? 0 );
+            $average = (float) ( $r['average_score'] ?? 0 ) ?: ( $offered > 0 ? $total / $offered : 0.0 );
+            $cohort  = $rankIn[ (int) $r['term_id'] . '|' . $cls ] ?? [];
             $out['term_results'][] = [ 'id' => (int) $r['id'], 'school_id' => 0, 'student_id' => (int) $r['student_id'], 'class_id' => $cls, 'session_id' => (int) $r['session_id'], 'term_id' => (int) $r['term_id'],
-                'subjects_offered' => (int) ( $r['subjects_offered'] ?? 0 ), 'total_score' => round( (float) ( $r['total_score'] ?? 0 ), 2 ), 'average_score' => round( (float) ( $r['average_score'] ?? 0 ), 2 ),
-                'class_position' => (int) ( $r['class_position'] ?? 0 ), 'class_size' => (int) ( $r['class_size'] ?? 0 ),
+                'subjects_offered' => $offered, 'total_score' => round( $total, 2 ), 'average_score' => round( $average, 2 ),
+                'class_position' => (int) ( $r['class_position'] ?? 0 ) ?: ( $cohort ? 1 + count( array_filter( $cohort, static fn ( $t ): bool => $t > $total ) ) : 0 ),
+                'class_size' => (int) ( $r['class_size'] ?? 0 ) ?: count( $cohort ),
                 'class_teacher_remark' => (string) ( $r['class_teacher_remark'] ?? '' ), 'principal_remark' => (string) ( $r['principal_remark'] ?? '' ),
                 'days_present' => (int) ( $r['days_present'] ?? 0 ), 'days_total' => (int) ( $r['days_total'] ?? 0 ),
                 'status' => self::SUMMARY_STATE[ (string) ( $r['status'] ?? 'draft' ) ] ?? 'draft', 'submitted_by' => null, 'submitted_at' => self::d( $r['submitted_at'] ?? null ),
@@ -524,6 +547,11 @@ final class FromSaas {
         if ( $dropped ) {
             $notes[] = "$dropped term summary row(s) pointed at something not in the file and were left out.";
         }
+    }
+
+    /** The platform withholds grade and rank from a result compiled while a score was missing. */
+    private static function is_incomplete( array $r ): bool {
+        return array_key_exists( 'complete', $r ) && ! self::b( $r['complete'] );
     }
 
     /** What WordPress itself would keep of a login: it drops slashes and anything it cannot store. The name is never empty. */
