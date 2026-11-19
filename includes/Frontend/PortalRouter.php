@@ -71,6 +71,8 @@ class PortalRouter {
                 'subjects'    => [ 'capability' => Capabilities::MANAGE_SUBJECTS, 'label' => 'Subjects' ],
                 'results'     => [ 'capability' => Capabilities::APPROVE_RESULTS, 'label' => 'Results' ],
                 'promotion'   => [ 'capability' => Capabilities::RUN_PROMOTION, 'label' => 'Promotion' ],
+                // Reached from "Start New Session/Term": who keeps teaching what when a new session begins. Hidden from the menu.
+                'duties'      => [ 'capability' => Capabilities::MANAGE_ACADEMIC_YEAR, 'label' => '' ],
                 'transcripts' => [ 'capability' => Capabilities::ISSUE_TRANSCRIPT, 'label' => 'Transcripts' ],
                 'broadsheet'  => [ 'capability' => Capabilities::VIEW_BROADSHEET, 'label' => 'Broadsheet' ],
                 'signatures'  => [ 'capability' => Capabilities::MANAGE_SCHOOL, 'label' => 'Signature' ],

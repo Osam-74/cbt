@@ -123,6 +123,7 @@ class PortalActions {
         add_action( 'admin_post_educbt_save_student_remark', [ $this, 'save_student_remark' ] );
         add_action( 'admin_post_educbt_move_student', [ $this, 'move_student' ] );
         add_action( 'admin_post_educbt_start_new_term', [ $this, 'start_new_term' ] );
+        add_action( 'admin_post_educbt_switch_session_with_duties', [ $this, 'switch_session_with_duties' ] );
     }
 
     /**
@@ -5462,9 +5463,21 @@ class PortalActions {
     public function start_new_term(): void {
         [ $school_id ] = $this->context( 'educbt_start_new_term' );
 
+        if ( ! Gate::allows( Capabilities::MANAGE_ACADEMIC_YEAR ) ) {
+            $this->fail( 'You do not have permission to change the session or term.' );
+        }
+
         $year       = new \EduCBTPro\Services\AcademicYearService();
         $session_id = absint( $_POST['session_id'] ?? 0 );
         $term_id    = absint( $_POST['term_id'] ?? 0 );
+        $current    = $year->current_session( $school_id );
+
+        // Moving to a DIFFERENT session changes who teaches what, so the principal reviews the duties first. The session is only
+        // switched once they confirm there. A new term in the same session needs no decision: duties belong to the session.
+        if ( $session_id > 0 && (int) ( $current['id'] ?? 0 ) !== $session_id ) {
+            wp_safe_redirect( add_query_arg( [ 'to' => $session_id, 'term' => $term_id ], home_url( '/portal/school/duties/' ) ) );
+            exit;
+        }
 
         if ( $session_id > 0 ) {
             $year->set_current_session( $school_id, $session_id );
@@ -5485,5 +5498,80 @@ class PortalActions {
         }
     }
 
-}
+    /**
+     * Confirm the new session after the principal has looked at the teaching duties: carry the ticked ones over, then switch.
+     */
+    public function switch_session_with_duties(): void {
+        [ $school_id ] = $this->context( 'educbt_switch_session_with_duties' );
 
+        if ( ! Gate::allows( Capabilities::MANAGE_ACADEMIC_YEAR ) ) {
+            $this->fail( 'You do not have permission to start a new session.' );
+        }
+
+        $year    = new \EduCBTPro\Services\AcademicYearService();
+        $to      = absint( $_POST['session_id'] ?? 0 );
+        $from    = absint( $_POST['from_session_id'] ?? 0 );
+        $term_id = absint( $_POST['term_id'] ?? 0 );
+        $current = $year->current_session( $school_id );
+        $back    = home_url( '/portal/school/duties/?to=' . $to );
+
+        $belongs = false;
+        foreach ( $year->list_sessions( $school_id ) as $sess ) {
+            $belongs = $belongs || (int) $sess['id'] === $to;
+        }
+
+        // Catching up: the session is already current and duties come from an earlier one named in the form. Nothing is switched.
+        if ( $from > 0 && $current && (int) $current['id'] === $to && $from !== $to ) {
+            $from_ok = false;
+            foreach ( $year->list_sessions( $school_id ) as $sess ) {
+                $from_ok = $from_ok || (int) $sess['id'] === $from;
+            }
+
+            if ( ! $from_ok ) {
+                $this->fail( 'Choose an earlier session to carry duties over from.', home_url( '/portal/school/staff/' ) );
+            }
+
+            $done = ( new \EduCBTPro\Services\DutyCarryOverService() )->carry_over( $school_id, $from, $to, array_map( 'absint', (array) ( $_POST['duty_ids'] ?? [] ) ) );
+
+            if ( $done['failed'] ) {
+                $this->fail( $done['skipped'][0], home_url( '/portal/school/staff/' ) );
+            }
+
+            $message = sprintf( '%d teaching %s carried over.', $done['copied'], $done['copied'] === 1 ? 'duty was' : 'duties were' );
+
+            if ( $done['skipped'] ) {
+                $message .= ' Not carried over: ' . implode( '; ', array_slice( $done['skipped'], 0, 5 ) ) . ( count( $done['skipped'] ) > 5 ? '; and ' . ( count( $done['skipped'] ) - 5 ) . ' more.' : '.' );
+            }
+
+            $this->succeed( [ 'type' => 'duties_carried_over', 'message' => $message ], home_url( '/portal/school/staff/' ) );
+        }
+
+        if ( ! $belongs || ! $current || (int) $current['id'] === $to ) {
+            $this->fail( 'Choose a different session to start.', home_url( '/portal/school/' ) );
+        }
+
+        $fresh = ! empty( $_POST['fresh'] );
+        $ids   = $fresh ? [] : array_map( 'absint', (array) ( $_POST['duty_ids'] ?? [] ) );
+        $done  = ( new \EduCBTPro\Services\DutyCarryOverService() )->carry_over( $school_id, (int) $current['id'], $to, $ids );
+
+        // A copy that failed leaves everything as it was, and the session is NOT switched: never a school with no duties by accident.
+        if ( $done['failed'] ) {
+            $this->fail( $done['skipped'][0], $back );
+        }
+
+        $year->set_current_session( $school_id, $to );
+
+        if ( $term_id > 0 ) {
+            $year->set_current_term( $school_id, $term_id );
+        }
+
+        $message = 'The new session has started. ' . ( $fresh || $ids === [] ? 'It begins with no teaching duties: assign teachers on the Staff page.' : sprintf( '%d teaching %s carried over.', $done['copied'], $done['copied'] === 1 ? 'duty was' : 'duties were' ) );
+
+        if ( $done['skipped'] ) {
+            $message .= ' Not carried over: ' . implode( '; ', array_slice( $done['skipped'], 0, 5 ) ) . ( count( $done['skipped'] ) > 5 ? '; and ' . ( count( $done['skipped'] ) - 5 ) . ' more.' : '.' );
+        }
+
+        $this->succeed( [ 'type' => 'session_started', 'message' => $message ], home_url( '/portal/school/' ) );
+    }
+
+}

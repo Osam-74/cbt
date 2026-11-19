@@ -1081,3 +1081,55 @@ body.educbt-portal .educbt-card form:not(.educbt-form) input[type="text"] {
 body.educbt-portal .educbt-card form:not(.educbt-form) input[type="search"] {
     min-width: 230px;
 }
+
+/* ----------------------------------------------------------------
+   Teacher downloads: a list of buttons, not a table of data.
+   On a phone the general rule above turns every table into a sideways
+   scroller, which would hide the buttons off the right edge. Here each
+   row becomes its own block and the buttons wrap beneath their label.
+   ---------------------------------------------------------------- */
+body.educbt-portal .educbt-downloads__actions { white-space: normal; }
+body.educbt-portal .educbt-downloads__actions .educbt-btn { margin: 2px 6px 2px 0; }
+
+@media (max-width: 768px) {
+    body.educbt-portal .educbt-downloads .educbt-downloads__table,
+    body.educbt-portal .educbt-downloads .educbt-downloads__table tbody,
+    body.educbt-portal .educbt-downloads .educbt-downloads__table tr,
+    body.educbt-portal .educbt-downloads .educbt-downloads__table td {
+        display: block !important;
+        width: 100% !important;
+        overflow: visible !important;
+    }
+    body.educbt-portal .educbt-downloads .educbt-downloads__table thead { display: none !important; }
+    body.educbt-portal .educbt-downloads .educbt-downloads__table tr {
+        padding: 10px 0 !important;
+        border-bottom: 1px solid #e2e8e4 !important;
+    }
+    body.educbt-portal .educbt-downloads .educbt-downloads__table td {
+        padding: 3px 14px !important;
+        border-bottom: 0 !important;
+        white-space: normal !important;
+    }
+    body.educbt-portal .educbt-downloads .educbt-downloads__table td.educbt-muted { font-size: 12px; }
+    body.educbt-portal .educbt-downloads__actions { padding-top: 6px !important; }
+}
+
+/* ----------------------------------------------------------------
+   Teaching duties for a new session (principal reviews, then confirms).
+   ---------------------------------------------------------------- */
+body.educbt-portal .educbt-duties__bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 8px; }
+body.educbt-portal .educbt-duties__bar label { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+body.educbt-portal .educbt-duties__table td:first-child, body.educbt-portal .educbt-duties__table th:first-child { width: 36px; text-align: center !important; }
+body.educbt-portal .educbt-duties__table input[type="checkbox"], body.educbt-portal .educbt-duties__bar input[type="checkbox"] { width: 18px; height: 18px; accent-color: #14532d; cursor: pointer; }
+body.educbt-portal .educbt-duties__blocked td { background: #fafaf7; color: #6b7280; }
+body.educbt-portal .educbt-duties__blocked input[type="checkbox"] { cursor: not-allowed; opacity: .45; }
+body.educbt-portal .educbt-duties__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; align-items: center; }
+
+@media (max-width: 768px) {
+    body.educbt-portal .educbt-duties .educbt-duties__table td { padding: 10px 12px !important; }
+    body.educbt-portal .educbt-duties__actions .educbt-btn { flex: 1 1 100%; text-align: center; }
+}
+
+/* A card that asks the principal to act on something (e.g. teaching duties not yet carried into the new session). */
+body.educbt-portal .educbt-card.educbt-notice { border-left: 4px solid #14532d; background: #f4faf6; }
+body.educbt-portal .educbt-card.educbt-notice h2 { margin-top: 0; }

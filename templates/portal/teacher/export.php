@@ -25,8 +25,18 @@ $actor       = $educbt['scope']->actor();
 $staff_id    = (int) ( $actor['id'] ?? 0 );
 $school_wide = $educbt['scope']->is_school_wide();
 
-$fail = static function ( string $message ): void {
-    echo '<div class="educbt-card"><p class="educbt-flash educbt-flash--error">' . esc_html( $message ) . '</p></div>';
+$shell = static function ( string $title, callable $body ) use ( &$educbt ): void {
+    $educbt_title = $title;
+    $educbt_body  = $body;
+
+    require EDUCBT_PRO_PATH . 'templates/portal/shell.php';
+};
+
+// Every message on this page sits inside the portal's own header, menu and card, never on a bare page.
+$fail = static function ( string $message ) use ( $shell ): void {
+    $shell( 'Downloads', static function () use ( $message ): void {
+        echo '<section class="educbt-card"><h2>Downloads</h2><p class="educbt-flash educbt-flash--error">' . esc_html( $message ) . '</p></section>';
+    } );
 };
 
 if ( ! Gate::allows( Capabilities::ENTER_SCORES ) ) {
@@ -52,39 +62,49 @@ if ( $doc === '' ) {
         $subjects[ $p['subject_id'] ]['classes'][] = $p;
     }
 
-    $educbt_title = 'Downloads';
-    $educbt_body  = static function () use ( $subjects ): void {
+    $shell( 'Downloads', static function () use ( $subjects ): void {
         $base = home_url( '/portal/teacher/export/' );
+        $link = static fn ( array $args ): string => esc_url( add_query_arg( $args, $base ) );
         ?>
-        <section class="educbt-card">
+        <section class="educbt-card educbt-downloads">
             <h2>Downloads</h2>
-            <p class="educbt-muted">Each opens as a printable page with your school's heading. Choose <strong>Save as PDF</strong> in the print dialog to keep a copy.</p>
             <?php if ( empty( $subjects ) ) : ?>
                 <p class="educbt-muted">You have not been assigned any subject to teach yet.</p>
-            <?php endif; ?>
-            <?php foreach ( $subjects as $sid => $s ) : ?>
-                <div style="border-top:1px solid var(--edu-line);padding:12px 0">
-                    <h3 style="margin:0 0 6px;font-size:1rem"><?php echo esc_html( $s['name'] ); ?></h3>
-                    <p style="margin:0 0 8px">
-                        <strong style="font-size:.85rem">My questions:</strong>
-                        <a class="educbt-btn" target="_blank" href="<?php echo esc_url( add_query_arg( [ 'doc' => 'questions', 'subject' => $sid ], $base ) ); ?>">Student copy (no answers)</a>
-                        <a class="educbt-btn" target="_blank" href="<?php echo esc_url( add_query_arg( [ 'doc' => 'questions', 'subject' => $sid, 'answers' => 1 ], $base ) ); ?>">Teacher copy (with answers)</a>
-                        <span class="educbt-muted" style="font-size:.8rem">Use the student copy to print the paper for pupils to write on.</span>
-                    </p>
-                    <?php foreach ( $s['classes'] as $c ) : ?>
-                        <p style="margin:0 0 6px">
-                            <strong style="font-size:.85rem;display:inline-block;min-width:90px"><?php echo esc_html( $c['class_name'] ); ?>:</strong>
-                            <a class="educbt-btn" target="_blank" href="<?php echo esc_url( add_query_arg( [ 'doc' => 'performance', 'subject' => $sid, 'class' => $c['class_id'] ], $base ) ); ?>">Student performance</a>
-                            <a class="educbt-btn" target="_blank" href="<?php echo esc_url( add_query_arg( [ 'doc' => 'records', 'subject' => $sid, 'class' => $c['class_id'] ], $base ) ); ?>">CA and exam records</a>
-                        </p>
-                    <?php endforeach; ?>
+            <?php else : ?>
+                <div class="educbt-table-wrap">
+                    <table class="educbt-table educbt-downloads__table">
+                        <thead>
+                            <tr><th>Subject</th><th>Class</th><th>Documents</th></tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ( $subjects as $sid => $s ) : ?>
+                            <tr>
+                                <td><strong><?php echo esc_html( $s['name'] ); ?></strong></td>
+                                <td>All my questions</td>
+                                <td class="educbt-downloads__actions">
+                                    <a class="educbt-btn" target="_blank" rel="noopener" href="<?php echo $link( [ 'doc' => 'questions', 'subject' => $sid ] ); // phpcs:ignore WordPress.Security.EscapeOutput ?>">Student copy</a>
+                                    <a class="educbt-btn" target="_blank" rel="noopener" href="<?php echo $link( [ 'doc' => 'questions', 'subject' => $sid, 'answers' => 1 ] ); // phpcs:ignore WordPress.Security.EscapeOutput ?>">Teacher copy</a>
+                                </td>
+                            </tr>
+                            <?php foreach ( $s['classes'] as $c ) : ?>
+                                <tr>
+                                    <td class="educbt-muted"><?php echo esc_html( $s['name'] ); ?></td>
+                                    <td><?php echo esc_html( $c['class_name'] ); ?></td>
+                                    <td class="educbt-downloads__actions">
+                                        <a class="educbt-btn" target="_blank" rel="noopener" href="<?php echo $link( [ 'doc' => 'performance', 'subject' => $sid, 'class' => $c['class_id'] ] ); // phpcs:ignore WordPress.Security.EscapeOutput ?>">Student performance</a>
+                                        <a class="educbt-btn" target="_blank" rel="noopener" href="<?php echo $link( [ 'doc' => 'records', 'subject' => $sid, 'class' => $c['class_id'] ] ); // phpcs:ignore WordPress.Security.EscapeOutput ?>">CA and exam records</a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
                 </div>
-            <?php endforeach; ?>
+            <?php endif; ?>
         </section>
         <?php
-    };
+    } );
 
-    $educbt_body();
     return;
 }
 

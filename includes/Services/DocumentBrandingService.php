@@ -490,6 +490,24 @@ body.educbt-doc {
 
 @page { size: A4 portrait; margin: 10mm; }
 
+/* On a phone or small tablet. Screen only, so a printout is never affected: the A4 sheet keeps its size when printed.
+   The toolbar wraps, the side padding shrinks, the write-in line wraps instead of running off the page, and a wide table
+   scrolls inside the sheet rather than pushing the whole page sideways. */
+@media screen and (max-width: 640px) {
+    body.educbt-doc { padding: 8px 6px; }
+    .educbt-doc__toolbar { flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+    .educbt-doc__print { padding: 10px 18px; }
+    .educbt-doc__hint { flex: 1 1 100%; font-size: 9.5pt; }
+    .educbt-doc__sheet { padding: 6mm 4mm; }
+    .educbt-doc__school { font-size: 14pt; }
+    .educbt-doc__fill, .educbt-doc__fill tbody, .educbt-doc__fill tr { display: block; width: 100%; }
+    .educbt-doc__fill td { display: block; white-space: normal; padding: 1.5mm 0; overflow-wrap: anywhere; }
+    .educbt-doc__summary { flex-wrap: wrap; }
+    .educbt-doc__stat { flex: 1 1 40%; }
+    .educbt-doc__table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .educbt-doc__q-head { gap: 3mm; }
+}
+
 @media print {
     body.educbt-doc { background: #fff; padding: 0; }
     .educbt-doc__sheet { box-shadow: none; padding: 0; max-width: none; }

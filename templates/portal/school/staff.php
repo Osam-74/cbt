@@ -164,9 +164,26 @@ foreach ( $duties as $d ) {
 
 $educbt_title = 'Staff';
 
-$educbt_body = static function () use ( $flash, $staff, $classes, $subjects, $session, $session_id, $holdings, $class_meta, $class_levels_list, $level_class_ids, $level_meta, $level_arms ): void {
+// A school that moved to a new session without carrying its teaching duties over has teachers with nothing assigned. Say so, once,
+// to the person who can fix it. Nobody else sees this, and it disappears the moment the current session has any duty of its own.
+$pending_duties = ( $session_id > 0 && \EduCBTPro\Core\Gate::allows( \EduCBTPro\Core\Capabilities::MANAGE_ACADEMIC_YEAR ) )
+    ? ( new \EduCBTPro\Services\DutyCarryOverService() )->pending_review( $school_id, $session_id )
+    : null;
+
+$educbt_body = static function () use ( $flash, $staff, $classes, $subjects, $session, $session_id, $holdings, $class_meta, $class_levels_list, $level_class_ids, $level_meta, $level_arms, $pending_duties ): void {
     require EDUCBT_PRO_PATH . 'templates/portal/partials/flash.php';
     ?>
+    <?php if ( $pending_duties ) : ?>
+        <section class="educbt-card educbt-notice">
+            <h2>No teaching duties yet for <?php echo esc_html( (string) ( $session['title'] ?? 'this session' ) ); ?></h2>
+            <p>
+                Teachers are assigned one session at a time, and <?php echo esc_html( (string) ( $session['title'] ?? 'this session' ) ); ?> has none so far.
+                <?php echo esc_html( $pending_duties['title'] ); ?> has <?php echo (int) $pending_duties['duties']; ?> teaching <?php echo $pending_duties['duties'] === 1 ? 'duty' : 'duties'; ?>.
+                You can carry over the ones that continue, or assign teachers below.
+            </p>
+            <a class="educbt-btn educbt-btn--primary" href="<?php echo esc_url( add_query_arg( [ 'from' => (int) $pending_duties['id'], 'to' => $session_id ], home_url( '/portal/school/duties/' ) ) ); ?>">Review teaching duties</a>
+        </section>
+    <?php endif; ?>
     <section class="educbt-card">
         <h2>Add a staff member</h2>
         <p class="educbt-muted" style="margin-top:-6px">The staff number and password are generated. Give them a class or subject below once added.</p>
