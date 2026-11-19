@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.30.1
+Stable tag: 3.31.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,13 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.31.0 =
+- School backup and restore: a new "EduCBT Backup" menu, visible only to the WordPress administrator, downloads one school as a file and restores a school from such a file as a NEW school. Restore never overwrites or deletes an existing school. Backups leave out passwords unless you tick the option.
+- Starting a new session now asks the principal to retain or review each teaching duty before the switch happens.
+- Staff assignment: each class and subject mapping stays separate, so a teacher is no longer given extra classes.
+- The teacher "Downloads" page is now "Docs and Records".
+- No database changes. Existing data is untouched on update.
 
 = 3.30.1 =
 - Downloads: the question export now has two clearly separate versions. "Student copy (no answers)" is titled Examination Paper, shows only the questions and options, and has a Name / Class / Date line, so it can be printed and handed to pupils to write on. "Teacher copy (with answers)" is titled Marking Copy and ticks the correct options and shows the marking guide. The student copy never contains the answers, even in the page source.
