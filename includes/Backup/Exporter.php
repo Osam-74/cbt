@@ -222,6 +222,11 @@ final class Exporter {
         }
     }
 
+    /** How many rows belong to no school. The screen offers to include them only when this is above zero. */
+    public function unassigned_records(): int {
+        return $this->count_orphans( $this->db->prefix . 'educbt_' );
+    }
+
     private function count_orphans( string $prefix ): int {
         $total = 0;
 

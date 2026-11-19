@@ -68,6 +68,7 @@ class Plugin {
         ( new StaffLogin() )->init();
         ( new ActivityLog() )->init();
         ( new \EduCBTPro\Admin\PlatformAdminController() )->init();
+        ( new \EduCBTPro\Admin\SchoolBackupController() )->init();
         ( new \EduCBTPro\Admin\RepairTool() )->init();
         ( new \EduCBTPro\Frontend\LegacyThemeBridge() )->init();
         ( new \EduCBTPro\Api\ExamController() )->init();

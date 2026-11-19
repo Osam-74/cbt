@@ -1,0 +1,79 @@
+<?php
+/**
+ * who may download, the form fields, the file, and the activity log.
+ *
+ * Run on a site with the plugin active and at least one school with a few people:
+ *   wp eval-file tools/test-backup-download.php
+ * Needs a local site: it signs in as the administrator, a teacher and a student, and writes only to the
+ * private temp folder (cleaned afterwards). It changes no school data; it adds activity-log lines.
+ */
+// Drives the REAL handler inside WordPress. wp_die is replaced so refusals can be observed instead of ending the process.
+use EduCBTPro\Admin\SchoolBackupController as C;
+global $wpdb, $pass, $fail; $pass = 0; $fail = 0;
+function ok( $name, $cond, $extra = '' ) { global $pass, $fail; if ( $cond ) { $pass++; echo "PASS  $name\n"; } else { $fail++; echo "FAIL  $name $extra\n"; } }
+$dir = wp_upload_dir()['basedir'] . '/educbt-private/backup-tmp';
+$leftovers = function () use ( $dir ) { return is_dir( $dir ) ? count( glob( $dir . '/*.gz' ) ) : 0; };
+$logs = function ( $action ) use ( $wpdb ) { return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}educbt_audit_logs WHERE action = %s", $action ) ); };
+$as = function ( $login ) { $u = get_user_by( 'login', $login ); wp_set_current_user( $u->ID ); return $u->ID; };
+
+// ── who may download
+$as( 'admin' );          ok( 'a site administrator may download', C::can_download() === true );
+$as( 'DSS001.STF.001' ); ok( 'a teacher may not', C::can_download() === false );
+$as( 'DEMO2024001' );    ok( 'a student may not', C::can_download() === false );
+wp_set_current_user( 0 ); ok( 'a signed-out visitor may not', C::can_download() === false );
+
+// ── the handler itself, as a teacher: refused BEFORE any file is made
+$as( 'DSS001.STF.001' ); $_POST = [ 'school_id' => 1, '_wpnonce' => wp_create_nonce( C::ACTION . '_1' ) ];
+add_filter( 'wp_die_handler', function () { return function ( $msg, $title = '', $args = [] ) { throw new \RuntimeException( 'DIE:' . ( is_array( $args ) ? ( $args['response'] ?? '' ) : '' ) . ':' . wp_strip_all_tags( (string) $msg ) ); }; } );
+$before = $leftovers(); $died = '';
+try { ( new C() )->handle_download(); } catch ( \RuntimeException $e ) { $died = $e->getMessage(); }
+ok( 'a teacher posting the form is refused with 403', strpos( $died, 'DIE:403:' ) === 0, $died );
+ok( 'and no file was made', $leftovers() === $before );
+
+// ── an administrator with a wrong or missing nonce
+$as( 'admin' ); $died = '';
+$_POST = [ 'school_id' => 1, '_wpnonce' => 'forged' ];
+try { ( new C() )->handle_download(); } catch ( \RuntimeException $e ) { $died = $e->getMessage(); }
+ok( 'a forged nonce is refused', $died !== '' );
+$_POST = [ 'school_id' => 1 ]; $died = '';
+try { ( new C() )->handle_download(); } catch ( \RuntimeException $e ) { $died = $e->getMessage(); }
+ok( 'a missing nonce is refused', $died !== '' );
+$_POST = [ 'school_id' => 1, '_wpnonce' => wp_create_nonce( C::ACTION . '_2' ) ]; $died = '';
+try { ( new C() )->handle_download(); } catch ( \RuntimeException $e ) { $died = $e->getMessage(); }
+ok( 'a nonce made for a DIFFERENT school is refused', $died !== '' );
+ok( 'none of those refusals left a file behind', $leftovers() === $before );
+
+// ── building the file (the part the handler streams)
+$as( 'admin' );
+[ $path, $name, $report ] = C::build( 1, false );
+ok( 'a backup file is made and exists', is_file( $path ) && filesize( $path ) > 1000 );
+ok( 'it lives in the private folder', strpos( $path, '/educbt-private/backup-tmp/' ) !== false );
+ok( 'the private folder is closed to the web (index + deny rule)', is_file( $dir . '/index.php' ) && is_file( $dir . '/.htaccess' ) );
+ok( 'the file name says which school and day, with no passwords label', (bool) preg_match( '/^educbt-dss001-\d{4}-\d{2}-\d{2}\.gz$/', $name ), $name );
+$v = \EduCBTPro\Backup\Reader::verify( $path );
+ok( 'it reads back clean', $v['header']['credentials'] === 'none' && $v['wp_users'] >= 3, json_encode( $v['header'] ) );
+ok( 'it holds no password hash anywhere', ! preg_match( '/\$wp\$|\$2y\$|\$P\$/', gzdecode( file_get_contents( $path ) ) ) );
+@unlink( $path );
+
+[ $path2, $name2 ] = C::build( 1, true );
+ok( 'with passwords ticked, the name carries a WITH-PASSWORDS label', substr( $name2, -18 ) === '-WITH-PASSWORDS.gz', $name2 );
+$v2 = \EduCBTPro\Backup\Reader::verify( $path2 );
+ok( 'and the file says it holds password hashes', $v2['header']['credentials'] === 'password-hashes' );
+@unlink( $path2 );
+
+// ── bad requests never leave a file or crash
+foreach ( [ 0, -5, 999 ] as $bad ) {
+    $err = ''; try { C::build( $bad, false ); } catch ( \EduCBTPro\Backup\FormatError $e ) { $err = $e->getMessage(); }
+    ok( "school id $bad is refused with a plain message", $err !== '', $err );
+}
+ok( 'no stray files after every case above', $leftovers() === $before );
+
+// ── the activity log
+$n0 = $logs( 'backup_downloaded' ); $n1 = $logs( 'backup_downloaded_with_passwords' );
+C::record( 1, false, [ 'passwords' => [ 'carried' => 0 ] ] ); C::record( 1, true, [ 'passwords' => [ 'carried' => 3 ] ] );
+ok( 'a plain download is logged', $logs( 'backup_downloaded' ) === $n0 + 1 );
+ok( 'a download WITH passwords is logged under its own action', $logs( 'backup_downloaded_with_passwords' ) === $n1 + 1 );
+$row = $wpdb->get_row( "SELECT user_id, new_value FROM {$wpdb->prefix}educbt_audit_logs WHERE action='backup_downloaded_with_passwords' ORDER BY id DESC LIMIT 1", ARRAY_A );
+ok( 'the log names who took it and how many accounts', (int) $row['user_id'] === 1 && ( json_decode( $row['new_value'], true )['accounts'] ?? null ) === 3 && ( json_decode( $row['new_value'], true )['passwords'] ?? '' ) === 'included', json_encode( $row ) );
+
+global $pass, $fail; echo "\n" . ( $fail ? 'FAILED' : 'OK' ) . ": $pass passed, $fail failed\n";
