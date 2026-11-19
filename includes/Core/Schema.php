@@ -936,6 +936,132 @@ class Schema {
             KEY school_id (school_id)
         ) {$collate};";
 
+        // ---------------------------------------------------------------
+        // Academic calendar and class teaching timetable (3.32.0)
+        //
+        // ADDITIVE ONLY: every table here is new. dbDelta creates what is
+        // missing and never drops or alters existing data. Examinations are
+        // never copied into calendar_events: the calendar reads exam_series and
+        // exam_papers directly, so a moved exam can never disagree with its own
+        // record. Enums are varchar here (MySQL has no native enum we can alter
+        // safely) and are checked in PHP by CalendarService.
+        // ---------------------------------------------------------------
+        $sql[] = "CREATE TABLE {$t('academic_calendars')} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            school_id bigint(20) unsigned NOT NULL,
+            session_id bigint(20) unsigned NOT NULL,
+            state varchar(20) NOT NULL DEFAULT 'draft',
+            published_at datetime DEFAULT NULL,
+            published_by bigint(20) unsigned DEFAULT NULL,
+            share_token varchar(64) DEFAULT NULL,
+            created_at datetime DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY  (id),
+            UNIQUE KEY school_session (school_id,session_id),
+            KEY school_id (school_id)
+        ) {$collate};";
+
+        $sql[] = "CREATE TABLE {$t('calendar_events')} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            school_id bigint(20) unsigned NOT NULL,
+            session_id bigint(20) unsigned NOT NULL,
+            title varchar(191) NOT NULL,
+            description text DEFAULT NULL,
+            category varchar(30) NOT NULL DEFAULT 'school_event',
+            status varchar(20) NOT NULL DEFAULT 'scheduled',
+            starts_on date NOT NULL,
+            ends_on date NOT NULL,
+            start_time time DEFAULT NULL,
+            end_time time DEFAULT NULL,
+            all_day tinyint(1) NOT NULL DEFAULT 1,
+            venue varchar(191) NOT NULL DEFAULT '',
+            audience varchar(20) NOT NULL DEFAULT 'everyone',
+            staff_group varchar(100) NOT NULL DEFAULT '',
+            attachment_url varchar(500) NOT NULL DEFAULT '',
+            repeat_rule varchar(20) NOT NULL DEFAULT 'none',
+            repeat_every int(11) NOT NULL DEFAULT 1,
+            repeat_until date DEFAULT NULL,
+            remind_days_before int(11) NOT NULL DEFAULT 0,
+            reminder_sent_at datetime DEFAULT NULL,
+            published tinyint(1) NOT NULL DEFAULT 0,
+            warning_overridden_by bigint(20) unsigned DEFAULT NULL,
+            warning_override_note varchar(300) NOT NULL DEFAULT '',
+            created_by bigint(20) unsigned DEFAULT NULL,
+            created_at datetime DEFAULT CURRENT_TIMESTAMP,
+            updated_at datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY  (id),
+            KEY school_dates (school_id,session_id,starts_on),
+            KEY reminder (school_id,starts_on,remind_days_before)
+        ) {$collate};";
+
+        $sql[] = "CREATE TABLE {$t('calendar_event_classes')} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            school_id bigint(20) unsigned NOT NULL,
+            event_id bigint(20) unsigned NOT NULL,
+            class_id bigint(20) unsigned NOT NULL,
+            PRIMARY KEY  (id),
+            UNIQUE KEY event_class (event_id,class_id),
+            KEY school_class (school_id,class_id)
+        ) {$collate};";
+
+        $sql[] = "CREATE TABLE {$t('timetable_periods')} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            school_id bigint(20) unsigned NOT NULL,
+            name varchar(60) NOT NULL,
+            position int(11) NOT NULL,
+            start_time time NOT NULL,
+            end_time time NOT NULL,
+            is_break tinyint(1) NOT NULL DEFAULT 0,
+            PRIMARY KEY  (id),
+            UNIQUE KEY school_position (school_id,position)
+        ) {$collate};";
+
+        // Two unique keys make a clash impossible even when two people save at the
+        // same moment: a class has one lesson per slot, a teacher is in one place
+        // per slot. MySQL lets several NULL staff_id rows coexist in a unique key,
+        // which is exactly the SaaS partial index (staff_id IS NOT NULL).
+        $sql[] = "CREATE TABLE {$t('timetable_lessons')} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            school_id bigint(20) unsigned NOT NULL,
+            session_id bigint(20) unsigned NOT NULL,
+            class_id bigint(20) unsigned NOT NULL,
+            period_id bigint(20) unsigned NOT NULL,
+            weekday tinyint(3) unsigned NOT NULL,
+            subject_id bigint(20) unsigned NOT NULL,
+            staff_id bigint(20) unsigned DEFAULT NULL,
+            room varchar(60) NOT NULL DEFAULT '',
+            created_by bigint(20) unsigned DEFAULT NULL,
+            updated_at datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY  (id),
+            UNIQUE KEY class_slot (session_id,class_id,weekday,period_id),
+            UNIQUE KEY teacher_slot (session_id,staff_id,weekday,period_id),
+            KEY school_class (school_id,session_id,class_id)
+        ) {$collate};";
+
+        $sql[] = "CREATE TABLE {$t('timetable_publication')} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            school_id bigint(20) unsigned NOT NULL,
+            session_id bigint(20) unsigned NOT NULL,
+            class_id bigint(20) unsigned NOT NULL,
+            published_at datetime DEFAULT NULL,
+            published_by bigint(20) unsigned DEFAULT NULL,
+            PRIMARY KEY  (id),
+            UNIQUE KEY session_class (session_id,class_id),
+            KEY school_id (school_id)
+        ) {$collate};";
+
+        // Which messages a person has read. The plugin's messages table has no read
+        // tracking, so the inbox could never show what is unread.
+        $sql[] = "CREATE TABLE {$t('message_reads')} (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            thread_id bigint(20) unsigned NOT NULL,
+            user_id bigint(20) unsigned NOT NULL,
+            school_id bigint(20) unsigned NOT NULL,
+            last_read_at datetime NOT NULL,
+            PRIMARY KEY  (id),
+            UNIQUE KEY thread_user (thread_id,user_id),
+            KEY school_user (school_id,user_id)
+        ) {$collate};";
+
         return $sql;
     }
 
@@ -958,6 +1084,8 @@ class Schema {
             'announcements', 'notifications', 'message_threads', 'messages', 'email_queue',
             'transcripts', 'trial_questions', 'trial_attempts',
             'migration_map', 'signatures', 'remark_ranges',
+            'academic_calendars', 'calendar_events', 'calendar_event_classes',
+            'timetable_periods', 'timetable_lessons', 'timetable_publication', 'message_reads',
         ];
     }
 }

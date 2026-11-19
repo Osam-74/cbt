@@ -42,13 +42,51 @@ class PortalRouter {
      * @return array<string,array{capability:string,label:string}>
      */
     public static function areas(): array {
+        // Calendar and Communications are for everyone who signs in to a school, so they are open
+        // to ANY of the portal capabilities rather than to one. Still capability-based: a person
+        // with none of them (no school role) is refused, and nothing here names a role.
+        $everyone = self::everyone();
+
         return [
             'school'   => [ 'capability' => Capabilities::MANAGE_SCHOOL, 'label' => 'School' ],
             'teacher'  => [ 'capability' => Capabilities::ENTER_SCORES, 'label' => 'Teaching' ],
             'exams'    => [ 'capability' => Capabilities::VIEW_EXAMS, 'label' => 'Examinations' ],
             'student'  => [ 'capability' => Capabilities::STUDENT_PORTAL, 'label' => 'Student' ],
             'guardian' => [ 'capability' => Capabilities::GUARDIAN_PORTAL, 'label' => 'Parent' ],
+            'calendar' => [ 'capability' => $everyone, 'label' => 'Calendar' ],
+            'comms'    => [ 'capability' => $everyone, 'label' => 'Communications' ],
         ];
+    }
+
+    /** A student: holds the student portal and nothing that makes them staff. */
+    public static function is_student_only(): bool {
+        return Gate::allows( Capabilities::STUDENT_PORTAL )
+            && ! Gate::allows( Capabilities::ENTER_SCORES )
+            && ! Gate::allows( Capabilities::MANAGE_SCHOOL )
+            && ! Gate::allows( Capabilities::VIEW_EXAMS );
+    }
+
+    /** @return array<int,string> every capability that marks a person as belonging to a school portal */
+    public static function everyone(): array {
+        return [
+            Capabilities::MANAGE_SCHOOL, Capabilities::ENTER_SCORES, Capabilities::VIEW_EXAMS,
+            Capabilities::STUDENT_PORTAL, Capabilities::GUARDIAN_PORTAL,
+        ];
+    }
+
+    /**
+     * Does the signed-in user hold this capability? A list means "any one of these".
+     *
+     * @param string|array<int,string> $capability
+     */
+    public static function allows_any( $capability ): bool {
+        foreach ( (array) $capability as $one ) {
+            if ( Gate::allows( (string) $one ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -82,6 +120,17 @@ class PortalRouter {
                 'notices'     => [ 'capability' => Capabilities::SEND_ANNOUNCEMENT, 'label' => '' ],
                 'activity'    => [ 'capability' => Capabilities::VIEW_ACTIVITY_LOG, 'label' => 'Activity Log' ],
                 'settings'    => [ 'capability' => Capabilities::MANAGE_SCHOOL, 'label' => 'School Settings' ],
+            ],
+            // ── Calendar (3.32.0) — open to every signed-in school person; what each sees is filtered by CalendarService.
+            'calendar' => [
+                ''          => [ 'capability' => self::everyone(), 'label' => 'Academic Calendar', 'icon' => 'calendar' ],
+                'timetable' => [ 'capability' => self::everyone(), 'label' => 'Class Timetable', 'icon' => 'class-timetable' ],
+            ],
+            // ── Communications (3.32.0). Messages are for staff and parents; a student has no Messages entry.
+            'comms' => [
+                ''              => [ 'capability' => self::everyone(), 'label' => 'Notifications', 'icon' => 'notifications' ],
+                'announcements' => [ 'capability' => self::everyone(), 'label' => 'Announcements' ],
+                'messages'      => [ 'capability' => self::everyone(), 'label' => 'Messages', 'excludes_students' => true ],
             ],
             'exams' => [
                 ''             => [ 'capability' => Capabilities::VIEW_EXAMS, 'label' => 'Overview' ],
@@ -351,7 +400,7 @@ class PortalRouter {
         }
 
         // 4 — capability for the area, then for the section.
-        if ( ! Gate::allows( $areas[ $area ]['capability'] ) ) {
+        if ( ! self::allows_any( $areas[ $area ]['capability'] ) ) {
             $this->forbidden( $area );
             return;
         }
@@ -363,7 +412,13 @@ class PortalRouter {
             return;
         }
 
-        if ( ! Gate::allows( $sections[ $section ]['capability'] ) ) {
+        if ( ! self::allows_any( $sections[ $section ]['capability'] ) ) {
+            $this->forbidden( $area );
+            return;
+        }
+
+        // Hiding a menu entry is not security: typing the address must be refused too.
+        if ( ! empty( $sections[ $section ]['excludes_students'] ) && self::is_student_only() ) {
             $this->forbidden( $area );
             return;
         }
@@ -413,7 +468,7 @@ class PortalRouter {
         $out = [];
 
         foreach ( self::areas() as $slug => $config ) {
-            if ( ! Gate::allows( $config['capability'] ) ) {
+            if ( ! self::allows_any( $config['capability'] ) ) {
                 continue;
             }
 
@@ -493,7 +548,12 @@ class PortalRouter {
         foreach ( self::sections()[ $area ] ?? [] as $slug => $section ) {
             // A section with no label is reachable but not advertised — print views
             // and the like, which belong in the flow rather than in the menu.
-            if ( $section['label'] === '' || ! Gate::allows( $section['capability'] ) ) {
+            if ( $section['label'] === '' || ! self::allows_any( $section['capability'] ) ) {
+                continue;
+            }
+
+            // Messages are for staff and parents: a student has no such entry in the menu.
+            if ( ! empty( $section['excludes_students'] ) && self::is_student_only() ) {
                 continue;
             }
 
@@ -524,7 +584,7 @@ class PortalRouter {
             }
 
             $items[] = [
-                'slug'    => $slug,
+                'slug'    => (string) ( $section['icon'] ?? $slug ),
                 'label'   => $label,
                 'url'     => home_url( '/portal/' . $area . '/' . $slug ),
                 'current' => $slug === $current,

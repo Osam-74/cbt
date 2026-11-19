@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.31.0
+Stable tag: 3.32.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,12 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.32.0 =
+- New "Calendar" menu: the Academic Calendar (a month view of terms, examinations, holidays and school events, with repeats, reminders and who each event is for) and the Class Timetable (a weekly grid per class). The school office runs the calendar and the bell schedule; a class teacher edits the timetable of their own class only. Nothing is visible to staff, students or parents until it is published.
+- New "Communications" menu: Notifications, an Announcements board that every person can read (only the people an announcement was addressed to see it), and Messages between staff and parents (a parent can write only to their own children's teachers; students have no Messages).
+- Seven new database tables are added on update. No existing table or record is changed, and school backup and restore now carry the calendar and timetable too.
+- Exam dates and term dates on the calendar are read from the exam timetable and the terms, so a moved exam is already moved on the calendar.
 
 = 3.31.0 =
 - School backup and restore: a new "EduCBT Backup" menu, visible only to the WordPress administrator, downloads one school as a file and restores a school from such a file as a NEW school. Restore never overwrites or deletes an existing school. Backups leave out passwords unless you tick the option.

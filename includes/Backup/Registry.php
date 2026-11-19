@@ -115,6 +115,16 @@ final class Registry {
             'messages'              => [ 'about' => 'Messages', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'thread_id' => $ref( 'message_threads' ), 'sender_user_id' => $user() ] ],
             'notifications'         => [ 'about' => 'Notifications', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'user_id' => $user( false ) ] ],
 
+            // ── Calendar and timetable (3.32.0) ────────────────────────
+            // Examinations are never stored here: the calendar reads exam papers live, so nothing is duplicated.
+            'academic_calendars'    => [ 'about' => 'Academic calendar of each session', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'session_id' => $ref( 'academic_sessions' ), 'published_by' => $user(), 'share_token' => [ 'rule' => 'fresh' ] ] ],
+            'calendar_events'       => [ 'about' => 'Calendar events', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'session_id' => $ref( 'academic_sessions' ), 'warning_overridden_by' => $user(), 'created_by' => $user() ] ],
+            'calendar_event_classes' => [ 'about' => 'Classes a calendar event applies to', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'event_id' => $ref( 'calendar_events' ), 'class_id' => $ref( 'classes' ) ] ],
+            'timetable_periods'     => [ 'about' => 'Timetable periods and breaks', 'cols' => [ 'id' => $pk, 'school_id' => $school ] ],
+            'timetable_lessons'     => [ 'about' => 'Class teaching timetable', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'session_id' => $ref( 'academic_sessions' ), 'class_id' => $ref( 'classes' ), 'period_id' => $ref( 'timetable_periods' ), 'subject_id' => $ref( 'subjects_v2' ), 'staff_id' => $ref( 'staff', true ), 'created_by' => $user() ] ],
+            'timetable_publication' => [ 'about' => 'Which class timetables are published', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'session_id' => $ref( 'academic_sessions' ), 'class_id' => $ref( 'classes' ), 'published_by' => $user() ] ],
+            'message_reads'         => [ 'about' => 'Which messages each person has read', 'cols' => [ 'id' => $pk, 'school_id' => $school, 'thread_id' => $ref( 'message_threads' ), 'user_id' => $user( false ) ] ],
+
             // ── History ────────────────────────────────────────────────
             // object_id points at many kinds of row under inconsistent names, so it is cleared on restore:
             // a wrong link is worse than none. The readable before/after of every entry is kept.

@@ -1133,3 +1133,41 @@ body.educbt-portal .educbt-duties__actions { display: flex; flex-wrap: wrap; gap
 /* A card that asks the principal to act on something (e.g. teaching duties not yet carried into the new session). */
 body.educbt-portal .educbt-card.educbt-notice { border-left: 4px solid #14532d; background: #f4faf6; }
 body.educbt-portal .educbt-card.educbt-notice h2 { margin-top: 0; }
+
+/* ── Academic calendar and class timetable (3.32.0) ───────────────────────────
+   Same discipline as the rest of this file: scoped under body.educbt-portal, !important. */
+body.educbt-portal .cal-bar { display: flex !important; flex-wrap: wrap !important; gap: 8px !important; align-items: center !important; margin-bottom: 14px !important; }
+body.educbt-portal .cal-bar .cal-title { font-size: 18px !important; font-weight: 650 !important; margin: 0 8px !important; min-width: 150px !important; text-align: center !important; }
+body.educbt-portal .cal-grid { display: grid !important; grid-template-columns: repeat(7, minmax(0, 1fr)) !important; border: 1px solid var(--edu-line, #dfe6e2) !important; border-radius: 12px !important; overflow: hidden !important; background: #fff !important; }
+body.educbt-portal .cal-dow { padding: 8px 6px !important; font-size: 12px !important; font-weight: 600 !important; color: #5b6b63 !important; background: #f1f5f3 !important; text-align: center !important; border-bottom: 1px solid var(--edu-line, #dfe6e2) !important; }
+body.educbt-portal .cal-day { min-height: 92px !important; padding: 6px !important; border-right: 1px solid var(--edu-line, #dfe6e2) !important; border-bottom: 1px solid var(--edu-line, #dfe6e2) !important; font-size: 12px !important; overflow: hidden !important; }
+body.educbt-portal .cal-day:nth-child(7n) { border-right: 0 !important; }
+body.educbt-portal .cal-day.is-out { background: #fafbfa !important; color: #9aa6a0 !important; }
+body.educbt-portal .cal-day.is-today { background: #eef7f1 !important; box-shadow: inset 0 0 0 2px #2f7a52 !important; }
+body.educbt-portal .cal-num { font-weight: 650 !important; margin-bottom: 4px !important; display: block !important; }
+body.educbt-portal .cal-chip { display: block !important; margin: 2px 0 !important; padding: 2px 6px !important; border-radius: 6px !important; font-size: 11.5px !important; line-height: 1.35 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; background: #e8f1ec !important; color: #1d4d36 !important; text-decoration: none !important; }
+body.educbt-portal .cal-chip.cat-examination { background: #fdebd9 !important; color: #8a4b0f !important; }
+body.educbt-portal .cal-chip.cat-public_holiday, body.educbt-portal .cal-chip.cat-school_holiday { background: #e8eefc !important; color: #274690 !important; }
+body.educbt-portal .cal-chip.cat-deadline { background: #fbe4e4 !important; color: #8f2424 !important; }
+body.educbt-portal .cal-chip.cat-academic { background: #efe7fa !important; color: #52317f !important; }
+body.educbt-portal .cal-chip.is-cancelled { text-decoration: line-through !important; opacity: .6 !important; }
+body.educbt-portal .cal-agenda { list-style: none !important; margin: 0 !important; padding: 0 !important; display: flex !important; flex-direction: column !important; gap: 8px !important; }
+body.educbt-portal .cal-agenda li { border: 1px solid var(--edu-line, #dfe6e2) !important; border-radius: 10px !important; padding: 10px 12px !important; background: #fff !important; }
+body.educbt-portal .cal-form { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+body.educbt-portal .cal-form .full { grid-column: 1 / -1 !important; }
+body.educbt-portal .cal-form label { display: flex !important; flex-direction: column !important; gap: 4px !important; font-size: 13px !important; }
+body.educbt-portal .tt-grid { width: 100% !important; border-collapse: collapse !important; background: #fff !important; }
+body.educbt-portal .tt-grid th, body.educbt-portal .tt-grid td { border: 1px solid var(--edu-line, #dfe6e2) !important; padding: 8px !important; font-size: 13px !important; vertical-align: top !important; text-align: left !important; }
+body.educbt-portal .tt-grid th { background: #f1f5f3 !important; font-weight: 600 !important; }
+body.educbt-portal .tt-grid td.is-break { background: #f6f3ea !important; color: #7a6a2a !important; text-align: center !important; }
+body.educbt-portal .tt-lesson { font-weight: 600 !important; }
+@media (max-width: 720px) {
+    body.educbt-portal .cal-grid { display: none !important; }
+    body.educbt-portal .cal-form { grid-template-columns: 1fr !important; }
+    body.educbt-portal .tt-scroll { overflow-x: auto !important; }
+}
+@media (min-width: 721px) { body.educbt-portal .cal-agenda-only { display: none !important; } }
+@media print {
+    body.educbt-portal .educbt-sidebar, body.educbt-portal .educbt-topbar, body.educbt-portal .cal-noprint { display: none !important; }
+    body.educbt-portal .educbt-content { margin: 0 !important; }
+}

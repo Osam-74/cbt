@@ -585,6 +585,16 @@ class Migrations {
         $manager->register( '12.5.0', static function (): void {
             ( new \EduCBTPro\Core\TenantContext() )->create_tables();
         } );
+
+        // 12.6.0 (plugin 3.32.0) — Academic calendar, class timetable and message read
+        // tracking. Seven NEW tables, created by the same idempotent create_tables(). dbDelta
+        // only adds what is missing: no existing table or row is read, changed or dropped,
+        // so updating a live school cannot lose data.
+        $manager->register( '12.6.0', static function (): void {
+            // Schema::install() creates the v2 tables (where these seven live). TenantContext::
+            // create_tables() only creates the original v1 tables and would create none of them.
+            \EduCBTPro\Core\Schema::install();
+        } );
     }
 
 }
