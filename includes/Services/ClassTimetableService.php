@@ -157,6 +157,221 @@ class ClassTimetableService {
         return $wpdb->insert_id ? [ 'success' => true, 'id' => (int) $wpdb->insert_id ] : [ 'success' => false, 'errors' => [ 'The period could not be saved.' ] ];
     }
 
+    /**
+     * A typical Nigerian school day, as a starting point the office can then adjust: lessons begin at 08:15, each period is
+     * 40 minutes, with a short break after the second period and a long break after the fifth.
+     *
+     * Pure: it only works out the rows, so it can be tested without a database. Nothing is stored here.
+     *
+     * @return array<int,array{name:string,start_time:string,end_time:string,position:int,is_break:int}>
+     */
+    public static function typical_day( string $start = '08:15', int $period_minutes = 40, int $short_break = 15, int $long_break = 30, int $periods = 8 ): array {
+        $period_minutes = max( 20, min( 90, $period_minutes ) );
+        $periods        = max( 2, min( 12, $periods ) );
+        [ $h, $m ]      = array_map( 'intval', explode( ':', $start ) );
+        $t              = $h * 60 + $m;
+        $fmt            = static fn ( int $x ): string => sprintf( '%02d:%02d', intdiv( $x, 60 ), $x % 60 );
+        $out            = [];
+        $pos            = 1;
+        $n              = 0;
+
+        for ( $i = 1; $i <= $periods; $i++ ) {
+            $out[] = [ 'name' => 'Period ' . $i, 'start_time' => $fmt( $t ), 'end_time' => $fmt( $t + $period_minutes ), 'position' => $pos++, 'is_break' => 0 ];
+            $t    += $period_minutes;
+            $n++;
+            if ( $i === 2 && $i < $periods ) {
+                $out[] = [ 'name' => 'Short break', 'start_time' => $fmt( $t ), 'end_time' => $fmt( $t + $short_break ), 'position' => $pos++, 'is_break' => 1 ];
+                $t    += $short_break;
+            }
+            if ( $i === 5 && $i < $periods ) {
+                $out[] = [ 'name' => 'Long break', 'start_time' => $fmt( $t ), 'end_time' => $fmt( $t + $long_break ), 'position' => $pos++, 'is_break' => 1 ];
+                $t    += $long_break;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Fill an empty bell schedule with the typical day. Refuses when the school already has periods: an existing
+     * schedule (and the lessons built on it) is never replaced or reshuffled by this.
+     *
+     * @return array{success:bool,error?:string,added?:int}
+     */
+    public function apply_typical_day( int $school_id, array $in = [] ): array {
+        if ( ! self::can_manage_all() ) {
+            return [ 'success' => false, 'error' => 'Only the school office can change the bell schedule.' ];
+        }
+        if ( ! empty( $this->periods( $school_id ) ) ) {
+            return [ 'success' => false, 'error' => 'This school already has periods. Edit the day below, so no lesson is moved by accident.' ];
+        }
+        $start = CalendarService::clean_time( (string) ( $in['day_start'] ?? '08:15' ) ) ?: '08:15';
+        $rows  = [];
+        foreach ( self::typical_day( substr( $start, 0, 5 ), (int) ( $in['period_minutes'] ?? 40 ), (int) ( $in['short_break'] ?? 15 ), (int) ( $in['long_break'] ?? 30 ), (int) ( $in['period_count'] ?? 8 ) ) as $r ) {
+            [ $sh, $sm ] = array_map( 'intval', explode( ':', $r['start_time'] ) );
+            [ $eh, $em ] = array_map( 'intval', explode( ':', $r['end_time'] ) );
+            $rows[]      = [ 'id' => 0, 'name' => $r['name'], 'minutes' => ( $eh * 60 + $em ) - ( $sh * 60 + $sm ), 'is_break' => $r['is_break'] ];
+        }
+        $res = $this->save_schedule( $school_id, $start, $rows );
+
+        return ! empty( $res['success'] ) ? [ 'success' => true, 'added' => count( $rows ) ] : [ 'success' => false, 'error' => implode( ' ', (array) ( $res['errors'] ?? [] ) ) ];
+    }
+
+    /**
+     * Turn the office's list (in order, each row a lesson period or a break with a length in minutes) into timed rows.
+     * Each row starts when the one above ends, so changing one length, or adding a period before a break, moves everything after it.
+     *
+     * Pure: no database. Rows keep the id they came with so a lesson stays on its period when times change.
+     *
+     * @param array<int,array<string,mixed>> $rows  each: id (0 for a new row), name, minutes, is_break
+     * @return array{ok:bool,errors:array<int,string>,rows:array<int,array<string,mixed>>}
+     */
+    public static function lay_out( string $day_start, array $rows ): array {
+        $errors = [];
+        $start  = CalendarService::clean_time( $day_start );
+        if ( $start === '' ) {
+            $errors[] = 'Give the time the school day starts.';
+        }
+        $rows = array_values( $rows );
+        if ( empty( $rows ) ) {
+            $errors[] = 'Add at least one period.';
+        }
+        if ( count( $rows ) > 30 ) {
+            $errors[] = 'A day can have at most 30 periods and breaks.';
+        }
+        $out = [];
+        $t   = 0;
+        if ( $start !== '' ) {
+            [ $h, $m ] = array_map( 'intval', explode( ':', $start ) );
+            $t         = $h * 60 + $m;
+        }
+        $fmt   = static fn ( int $x ): string => sprintf( '%02d:%02d', intdiv( $x, 60 ), $x % 60 );
+        $names = [];
+        $lessons_seen = 0;
+        foreach ( $rows as $i => $r ) {
+            $name = trim( sanitize_text_field( (string) ( $r['name'] ?? '' ) ) );
+            $mins = (int) ( $r['minutes'] ?? 0 );
+            $brk  = ! empty( $r['is_break'] ) ? 1 : 0;
+            $n    = $i + 1;
+            if ( $name === '' ) {
+                $errors[] = "Row $n needs a name.";
+            }
+            if ( $mins < 1 || $mins > 240 ) {
+                $errors[] = "Row $n ($name): the length must be between 1 and 240 minutes.";
+            }
+            $key = mb_strtolower( $name );
+            if ( $name !== '' && isset( $names[ $key ] ) ) {
+                $errors[] = "\"$name\" is used twice. Give each period its own name.";
+            }
+            $names[ $key ] = true;
+            if ( ! $brk ) {
+                $lessons_seen++;
+            }
+            $end = $t + max( 0, $mins );
+            if ( $end > 24 * 60 - 1 ) {
+                $errors[] = 'The day runs past midnight. Shorten something.';
+                break;
+            }
+            $out[] = [ 'id' => (int) ( $r['id'] ?? 0 ), 'name' => mb_substr( $name, 0, 60 ), 'start_time' => $fmt( $t ), 'end_time' => $fmt( $end ), 'position' => $n, 'is_break' => $brk, 'minutes' => $mins ];
+            $t = $end;
+        }
+        if ( ! empty( $rows ) && $lessons_seen === 0 ) {
+            $errors[] = 'A day needs at least one lesson period, not only breaks.';
+        }
+
+        return [ 'ok' => empty( $errors ), 'errors' => array_values( array_unique( $errors ) ), 'rows' => $out ];
+    }
+
+    /** The current bell schedule as editable rows: the day start, and each row's length in minutes. */
+    public function schedule_rows( int $school_id ): array {
+        $rows = [];
+        foreach ( $this->periods( $school_id ) as $p ) {
+            [ $sh, $sm ] = array_map( 'intval', explode( ':', substr( (string) $p['start_time'], 0, 5 ) ) );
+            [ $eh, $em ] = array_map( 'intval', explode( ':', substr( (string) $p['end_time'], 0, 5 ) ) );
+            $rows[]      = [ 'id' => (int) $p['id'], 'name' => (string) $p['name'], 'minutes' => ( $eh * 60 + $em ) - ( $sh * 60 + $sm ), 'is_break' => (int) $p['is_break'] ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Save the whole day in one go. Rows that already exist keep their id (so every lesson stays where it is, whatever the times do);
+     * new rows are added; rows left out are removed only when they hold no lessons. A period that holds lessons can never become a break.
+     * Nothing is written unless the whole list is valid.
+     *
+     * @return array{success:bool,errors?:array<int,string>}
+     */
+    public function save_schedule( int $school_id, string $day_start, array $rows ): array {
+        if ( ! self::can_manage_all() ) {
+            return [ 'success' => false, 'errors' => [ 'Only the school office can change the bell schedule.' ] ];
+        }
+        global $wpdb;
+        $pt = Schema::table( 'timetable_periods' );
+        $lt = Schema::table( 'timetable_lessons' );
+
+        $plan = self::lay_out( $day_start, $rows );
+        if ( ! $plan['ok'] ) {
+            return [ 'success' => false, 'errors' => $plan['errors'] ];
+        }
+        $existing = [];
+        foreach ( $this->periods( $school_id ) as $p ) {
+            $existing[ (int) $p['id'] ] = $p;
+        }
+        $keep   = [];
+        $errors = [];
+        foreach ( $plan['rows'] as $r ) {
+            if ( $r['id'] > 0 ) {
+                if ( ! isset( $existing[ $r['id'] ] ) ) {
+                    $errors[] = 'One of the periods was not found. Reload the page and try again.';
+                    continue;
+                }
+                $keep[ $r['id'] ] = true;
+                $held = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$lt} WHERE period_id = %d AND school_id = %d", $r['id'], $school_id ) );
+                if ( $r['is_break'] && $held > 0 && (int) $existing[ $r['id'] ]['is_break'] === 0 ) {
+                    $errors[] = sprintf( '"%s" holds %d lesson%s, so it cannot become a break. Clear them first.', $existing[ $r['id'] ]['name'], $held, $held === 1 ? '' : 's' );
+                }
+            }
+        }
+        foreach ( $existing as $id => $p ) {
+            if ( isset( $keep[ $id ] ) ) {
+                continue;
+            }
+            $held = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$lt} WHERE period_id = %d AND school_id = %d", $id, $school_id ) );
+            if ( $held > 0 ) {
+                $errors[] = sprintf( '"%s" holds %d lesson%s, so it cannot be removed. Clear them first.', $p['name'], $held, $held === 1 ? '' : 's' );
+            }
+        }
+        if ( ! empty( $errors ) ) {
+            return [ 'success' => false, 'errors' => array_values( array_unique( $errors ) ) ];
+        }
+
+        // Positions are unique per school, so move the survivors out of the way first, then write the final values.
+        $wpdb->query( 'START TRANSACTION' );
+        $ok = true;
+        $wpdb->query( $wpdb->prepare( "UPDATE {$pt} SET position = position + 1000 WHERE school_id = %d", $school_id ) );
+        foreach ( $existing as $id => $p ) {
+            if ( ! isset( $keep[ $id ] ) ) {
+                $ok = $ok && $wpdb->delete( $pt, [ 'id' => $id, 'school_id' => $school_id ] ) !== false;
+            }
+        }
+        foreach ( $plan['rows'] as $r ) {
+            $data = [ 'name' => $r['name'], 'start_time' => $r['start_time'], 'end_time' => $r['end_time'], 'position' => $r['position'], 'is_break' => $r['is_break'] ];
+            if ( $r['id'] > 0 ) {
+                $ok = $ok && $wpdb->update( $pt, $data, [ 'id' => $r['id'], 'school_id' => $school_id ] ) !== false;
+            } else {
+                $ok = $ok && (bool) $wpdb->insert( $pt, $data + [ 'school_id' => $school_id ] );
+            }
+        }
+        if ( $ok ) {
+            $wpdb->query( 'COMMIT' );
+
+            return [ 'success' => true ];
+        }
+        $wpdb->query( 'ROLLBACK' );
+
+        return [ 'success' => false, 'errors' => [ 'The schedule could not be saved. Nothing was changed.' ] ];
+    }
+
     /** A period with lessons in it is kept: removing it would silently delete those lessons. */
     public function delete_period( int $school_id, int $period_id ): array {
         if ( ! self::can_manage_all() ) {

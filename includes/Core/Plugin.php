@@ -71,6 +71,7 @@ class Plugin {
         ( new \EduCBTPro\Admin\SchoolBackupController() )->init();
         ( new \EduCBTPro\Admin\SchoolRestoreController() )->init();
         ( new \EduCBTPro\Admin\RepairTool() )->init();
+        ( new \EduCBTPro\Frontend\TimetableAjax() )->init();
         ( new \EduCBTPro\Frontend\LegacyThemeBridge() )->init();
         ( new \EduCBTPro\Api\ExamController() )->init();
         ( new \EduCBTPro\Api\QuestionController() )->init();
@@ -173,7 +174,7 @@ class Plugin {
             wp_enqueue_media();
         }
 
-        foreach ( [ 'educbt-tags' => 'assets/js/educbt-tags.js' ] as $handle => $rel ) {
+        foreach ( [ 'educbt-tags' => 'assets/js/educbt-tags.js', 'educbt-timetable' => 'assets/js/educbt-timetable.js' ] as $handle => $rel ) {
             $file = EDUCBT_PRO_DIR . $rel;
 
             if ( file_exists( $file ) ) {
