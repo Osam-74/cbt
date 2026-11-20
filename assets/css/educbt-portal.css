@@ -262,6 +262,7 @@ body.educbt-portal .educbt-card input[type="number"],
 body.educbt-portal .educbt-card input[type="date"],
 body.educbt-portal .educbt-card input[type="datetime-local"],
 body.educbt-portal .educbt-card select,
+body.educbt-portal .educbt-card textarea,
 body.educbt-portal .educbt-form input[type="text"],
 body.educbt-portal .educbt-form input[type="email"],
 body.educbt-portal .educbt-form input[type="number"],
@@ -280,14 +281,22 @@ body.educbt-portal .educbt-form textarea {
 }
 body.educbt-portal .educbt-card input:focus,
 body.educbt-portal .educbt-card select:focus,
+body.educbt-portal .educbt-card textarea:focus,
 body.educbt-portal .educbt-form input:focus,
 body.educbt-portal .educbt-form select:focus,
 body.educbt-portal .educbt-form textarea:focus {
     outline: none !important; border-color: #14532d !important; box-shadow: 0 0 0 3px rgba(20,83,45,.12) !important;
 }
+/* Fields in a plain card form (announcements, messages): same box for every control, each filling its column, selects the same height as text boxes. */
+body.educbt-portal .educbt-card form > label { display: block; font-weight: 600; }
+body.educbt-portal .educbt-card form > label > input,
+body.educbt-portal .educbt-card form > label > select,
+body.educbt-portal .educbt-card form > label > textarea { display: block !important; margin-top: 4px !important; box-sizing: border-box !important; }
+body.educbt-portal .educbt-card select, body.educbt-portal .educbt-form select { height: 40px !important; }
 body.educbt-portal .educbt-form input::placeholder,
 body.educbt-portal .educbt-form textarea::placeholder { color: #9aa6a0 !important; }
-body.educbt-portal .educbt-form textarea { min-height: 90px !important; resize: vertical !important; }
+body.educbt-portal .educbt-form textarea,
+body.educbt-portal .educbt-card textarea { min-height: 90px !important; resize: vertical !important; }
 /* Checkbox / radio rows — label wraps the input inline, not stacked */
 body.educbt-portal .educbt-form label:has(> input[type="checkbox"]),
 body.educbt-portal .educbt-form label:has(> input[type="radio"]) {
@@ -1080,6 +1089,13 @@ body.educbt-portal .educbt-card form:not(.educbt-form) input[type="text"] {
 }
 body.educbt-portal .educbt-card form:not(.educbt-form) input[type="search"] {
     min-width: 230px;
+}
+/* ...but a form that stacks labelled fields (announcements, messages) is a data-entry form: each control fills its column. */
+body.educbt-portal .educbt-card form:not(.educbt-form) > label > select,
+body.educbt-portal .educbt-card form:not(.educbt-form) > label > input[type="text"],
+body.educbt-portal .educbt-card form:not(.educbt-form) > label > input[type="search"] {
+    width: 100% !important;
+    min-width: 0;
 }
 
 /* ----------------------------------------------------------------

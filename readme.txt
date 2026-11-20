@@ -85,6 +85,23 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 
 == Changelog ==
 
+= 3.34.0 =
+- Academic Calendar: click any date to see what is on it and, for the school office, add or edit an event right there. The event form now looks like the rest of the site, and classes and staff are chosen by tapping names that appear as pills.
+- Class Timetable: laid out like a school timetable, with the days down the left and the periods and their times across the top (the day starts at 8:15). Click a box to set the subject and teacher, see the result at once, and save without the page reloading. Another browser open on the same class picks the change up by itself. Students and parents see nothing until it is published.
+- The school day is a single list you edit: add, remove, reorder or retime any period or break, give each its own length, and the start times follow. A period that already holds a lesson cannot be removed or changed until its lessons are cleared.
+- Students and teachers now see "My timetable" on their dashboard, with today highlighted. Only published timetables are shown.
+- Students page: a new Arm column and a way to assign students to an arm (for example SS 1 to SS1A). Enrolments, scores and past terms are never changed, and a student whose results are already compiled for the current term is refused with the reason.
+- Principal dashboard: a student population chart by class and gender, with coloured bars, slanted class names that shorten when long (the full name shows on hover or keyboard focus), and sideways scrolling on a narrow screen.
+- Communications: the duplicate notification bell is gone. Calendar and timetable notices reach only the people they concern, and messages choose recipients as pills.
+- Announcement and message forms: the message box and the fields now match the rest of the site (same height, border and green glow) and fill the width of the form on phones and computers.
+- English comprehension passages: removed a redundant "+" beside the passage choice. The WAEC option now explains why it is hidden when it is not available for a class.
+- WAEC practice: the school office can open a time-limited practice paper built only from approved WAEC questions. Students see it only once it is open, it closes by itself, it is kept apart from the school's own English paper, and it does not count towards results or the exam timetable. The WAEC option is shown for any senior class, whatever the class is named.
+- A teacher can change a question's section while the set is a draft or has been returned; it locks once the questions are submitted and approved. A notice marks older questions saved as section "0".
+- A WAEC practice set and the school's ordinary English set can now exist for the same class and subject.
+- Fixed: the new Class Timetable replaced the older Exam Timetable service, which made the student dashboard and starting an exam fail. Both now work side by side.
+- Everything in 3.33.0 is included (comprehension passages that stay together, CSV passage import, correct WAEC section saving, passages for comprehension and summary questions, marking guides in their own place).
+- Updating changes the database only by additions. From 3.32.0: one optional column on passages, one column on exam papers (every existing paper stays an ordinary paper), and the question-set unique key is widened so a WAEC set and an ordinary set can coexist. From 3.31.0 or earlier it also adds the seven calendar and timetable tables. No existing school, student, question, result or timetable is changed or removed. Take a database backup first, as you would for any update.
+
 = 3.33.0 =
 - English comprehension passages: a teacher ticks "Comprehension passage" on the question form, writes the instruction and the passage once, and adds the questions that go with it. The instruction and passage stay on screen for every one of those questions, and the questions keep the order they were written in.
 - A comprehension passage and its questions are never split. When a paper uses fewer questions than the question bank holds, each student now gets whole passages with all of their questions, or none of them. Before, a student could be given a passage with only some of its questions.

@@ -1,8 +1,8 @@
 // Every control in a form must look like the rest of the site: same height, border, radius, font size, and the green glow on focus.
 // usage: node tools/test-field-style-browser.mjs <user> <path> <formSelector> [clickSelectorBeforeMeasuring]
 import { chromium } from '/tmp/educbt-browser/node_modules/playwright/index.mjs';
-const [,, user, path, form, pre] = process.argv; const BASE='http://127.0.0.1:8080';
-const b=await chromium.launch(); const page=await (await b.newContext({viewport:{width:1300,height:1000}})).newPage();
+const [,, user, path, form, pre] = process.argv; const MIN=+(process.env.MIN_FIELDS||8); const BASE='http://127.0.0.1:8080';
+const b=await chromium.launch(); const page=await (await b.newContext({viewport:{width:+(process.env.VW||1300),height:1000}})).newPage();
 await page.goto(BASE+'/portal/login/'); await page.fill('input[name="username"]',user); await page.fill('input[name="password"]','PsTest#2026x');
 await Promise.all([page.waitForNavigation({waitUntil:'load'}).catch(()=>{}), page.click('button[type="submit"]')]);
 await page.goto(BASE+path); await page.waitForTimeout(1200);
@@ -14,7 +14,7 @@ const rows=await page.locator(form+' input:not([type=checkbox]):not([type=hidden
 console.table(rows);
 let fail=0; const ok=(n,c,d='')=>{console.log((c?'PASS ':'FAIL ')+n+(c?'':'  '+d)); if(!c) fail++;};
 const single=rows.filter(r=>!r.t.startsWith('textarea'));
-ok('there are fields to measure', single.length>=8, String(single.length));
+ok('there are fields to measure', single.length>=MIN, single.length+' found, need '+MIN);
 ok('single-line fields share one height', new Set(single.map(r=>r.h)).size===1, [...new Set(single.map(r=>r.h))].join(','));
 ok('they share one border', new Set(rows.map(r=>r.b)).size===1, [...new Set(rows.map(r=>r.b))].join(' | '));
 ok('they share one corner radius', new Set(rows.map(r=>r.rad)).size===1, [...new Set(rows.map(r=>r.rad))].join(','));

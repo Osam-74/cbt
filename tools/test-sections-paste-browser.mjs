@@ -1,8 +1,10 @@
 // Browser check: questions PASTED into a WAEC section are filed under that section and counted by the panel.
 // Needs pst_english (English Language, SS1), password PsTest#2026x.  Run: node tools/test-sections-paste-browser.mjs
 import { chromium } from '/tmp/educbt-browser/node_modules/playwright/index.mjs';
+import { wipeQuestions } from './fixtures.mjs';
 const BASE='http://127.0.0.1:8080'; let pass=0, fail=0;
 const ok=(n,c,d='')=>{ if(c){pass++;console.log('PASS  '+n);}else{fail++;console.log('FAIL  '+n+'  '+d);} };
+wipeQuestions(); // this test starts from an empty bank: the page creates the set on the first paste
 const b=await chromium.launch(); const ctx=await b.newContext({viewport:{width:1300,height:1300}}); const page=await ctx.newPage();
 const errs=[], dialogs=[]; page.on('pageerror',e=>errs.push(String(e))); page.on('dialog',d=>{dialogs.push(d.message()); d.accept();});
 await page.goto(BASE+'/portal/login/'); await page.fill('input[name="username"]','pst_english'); await page.fill('input[name="password"]','PsTest#2026x');
@@ -36,4 +38,4 @@ ok('Synonyms and Vowels unchanged by the import', (await count('Synonyms'))===3 
 ok('Idioms (untouched) still 0', (await count('Idioms'))===0, String(await count('Idioms')));
 ok('no error alert while saving', !dialogs.some(d=>/could not|failed|error/i.test(d)), dialogs.join(' | ').slice(0,200));
 ok('no JavaScript errors', errs.length===0, errs.join(' | ').slice(0,200));
-await b.close(); console.log('\n'+(fail?'FAILED: ':'OK: ')+pass+' passed, '+fail+' failed');
+await b.close(); wipeQuestions(); console.log('\n'+(fail?'FAILED: ':'OK: ')+pass+' passed, '+fail+' failed');
