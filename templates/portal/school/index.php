@@ -279,6 +279,7 @@ $educbt_body = static function () use ( $pop_classes, $counts, $session, $term, 
 
         .edu-card-body--no-pad {
             padding: 0;
+            overflow-x: auto; /* a wide table scrolls inside its card instead of widening the whole page on a phone */
         }
 
         /* Table */

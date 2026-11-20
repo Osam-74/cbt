@@ -35,7 +35,7 @@ try {
   await pg.keyboard.press('Escape'); await pg.waitForTimeout(200);
   ok('Escape closes it', await pg.locator('.pop-tip').isHidden());
   ok('each bar has a spoken label', (await bars.first().getAttribute('aria-label')||'').includes('students'));
-  ok('a text table carries the same numbers for screen readers', await pg.locator('.pop-chart table.screen-reader-text tbody tr').count()===n);
+  ok('a text table carries the same numbers for screen readers', await pg.locator('.pop-chart table.pop-sr-only tbody tr').count()===n);
   const svgBox=await pg.locator('.pop-chart svg').boundingBox(); ok('the chart has a real size', svgBox.width>300 && svgBox.height>150, JSON.stringify(svgBox));
   await pg.locator('.pop-chart').scrollIntoViewIfNeeded(); await pg.locator('.pop-chart').screenshot({path:'../shots/population-desktop.png'});
   ok('no JavaScript errors on desktop', P.errs.length===0, P.errs.join('|'));

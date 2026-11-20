@@ -42,7 +42,12 @@ ok( 'PASSWORDS ARE OFF unless the box is ticked: no hash in the file', $hashes( 
 ok( 'the temp file is gone after the download', $left === 0 );
 
 [ $b ] = drive( 'admin', [ 'school_id' => $SID, 'keep_passwords' => '1' ] );
-ok( 'ticking the box carries the passwords', $cred( $b ) === 'password-hashes' && $hashes( $b ) === 3 );
+// How many accounts of this school carry a password hash: counted, not hard-coded, so adding a login to the site never breaks this check.
+$expect_hashes = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT u.ID) FROM {$wpdb->users} u WHERE u.ID IN (
+    SELECT wp_user_id FROM {$wpdb->prefix}educbt_staff WHERE school_id = %d AND wp_user_id > 0
+    UNION SELECT wp_user_id FROM {$wpdb->prefix}educbt_students WHERE school_id = %d AND wp_user_id > 0
+    UNION SELECT wp_user_id FROM {$wpdb->prefix}educbt_guardians WHERE school_id = %d AND wp_user_id > 0 )", $SID, $SID, $SID ) );
+ok( 'ticking the box carries the passwords', $cred( $b ) === 'password-hashes' && $hashes( $b ) === $expect_hashes && $expect_hashes > 0, $hashes( $b ) . ' vs expected ' . $expect_hashes );
 
 [ $b, $left ] = drive( 'admin', [ 'school_id' => $SID, 'keep_passwords' => '' ] );
 ok( 'an empty box value does not carry passwords', $hashes( $b ) === 0 );
