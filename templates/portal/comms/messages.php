@@ -86,17 +86,30 @@ $educbt_body  = static function () use ( $inbox, $thread, $messages, $open_id, $
         <?php if ( ! empty( $recipients ) ) : ?>
         <details class="educbt-card">
             <summary style="cursor:pointer;font-weight:600">New message</summary>
-            <form method="post" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+            <form method="post" id="msg-new" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
                 <?php wp_nonce_field( 'educbt_msg_new' ); ?><input type="hidden" name="msg_action" value="new">
-                <label>To
-                    <select name="to[]" class="educbt-input" multiple size="6" required>
-                        <?php foreach ( $recipients as $r ) : ?><option value="<?php echo esc_attr( (string) $r['user_id'] ); ?>"><?php echo esc_html( $r['name'] . ' (' . $r['kind'] . ')' ); ?></option><?php endforeach; ?>
-                    </select>
-                </label>
+                <div class="educbt-field">
+                    <span class="educbt-field__label" id="msg-to-label">To</span>
+                    <div id="msg-to" aria-labelledby="msg-to-label">
+                        <?php echo \EduCBTPro\Frontend\ChipField::render( 'to[]', array_map( static fn ( $r ) => [ 'value' => (string) $r['user_id'], 'label' => $r['name'] . ' (' . $r['kind'] . ')' ], $recipients ), [], 'Choose who this is for', true ); ?>
+                    </div>
+                    <p class="educbt-muted" id="msg-to-hint" style="margin:4px 0 0;font-size:12.5px;display:none;color:#b3261e">Choose at least one person.</p>
+                </div>
                 <label>Subject <input type="text" name="subject" class="educbt-input" maxlength="191"></label>
                 <label>Message <textarea name="body" class="educbt-input" rows="4" required></textarea></label>
                 <div><button type="submit" class="educbt-btn educbt-btn--primary">Send</button></div>
             </form>
+            <script>
+            (function () {
+                var f = document.getElementById('msg-new'), hint = document.getElementById('msg-to-hint');
+                if (!f) { return; }
+                f.addEventListener('submit', function (e) {
+                    var chosen = f.querySelectorAll('input[type="hidden"][name="to[]"]').length;
+                    hint.style.display = chosen ? 'none' : 'block';
+                    if (!chosen) { e.preventDefault(); }
+                });
+            })();
+            </script>
         </details>
         <?php endif; ?>
 

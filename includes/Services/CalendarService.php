@@ -305,6 +305,76 @@ class CalendarService {
         return false;
     }
 
+    // ── Telling people ───────────────────────────────────────────────
+
+    /**
+     * Of these viewers, who should be told about this event? Exactly the people who can see it: the same visibility rule as the
+     * calendar itself, so a notice and the calendar can never disagree. The person who made the change is never told about it.
+     *
+     * Pure: no database.
+     *
+     * @param array<string,mixed>                $event
+     * @param array<int,array<string,mixed>>     $viewers  user id => viewer() result
+     * @return array<int,int>
+     */
+    public static function who_to_tell( array $event, array $viewers, bool $calendar_published, int $actor_id ): array {
+        $out = [];
+        foreach ( $viewers as $uid => $viewer ) {
+            if ( (int) $uid === $actor_id ) {
+                continue;
+            }
+            // A manager sees drafts, but a draft is nobody's news: only tell people about what is actually published.
+            if ( empty( $event['published'] ) || ( $event['status'] ?? '' ) === 'draft' || ! $calendar_published ) {
+                continue;
+            }
+            if ( self::visible_to( $event, $viewer, $calendar_published ) ) {
+                $out[] = (int) $uid;
+            }
+        }
+
+        return $out;
+    }
+
+    /** Every user who belongs to this school, with what kind of viewer each is. @return array<int,array<string,mixed>> */
+    public function school_viewers( int $school_id ): array {
+        global $wpdb;
+        $ids = [];
+        foreach ( [ 'staff', 'students' ] as $tbl ) {
+            foreach ( (array) $wpdb->get_col( $wpdb->prepare( 'SELECT wp_user_id FROM ' . Schema::table( $tbl ) . ' WHERE school_id = %d AND wp_user_id > 0', $school_id ) ) as $u ) {
+                $ids[ (int) $u ] = true;
+            }
+        }
+        foreach ( (array) $wpdb->get_col( $wpdb->prepare( 'SELECT wp_user_id FROM ' . Schema::table( 'guardians' ) . ' WHERE school_id = %d AND wp_user_id > 0', $school_id ) ) as $u ) {
+            $ids[ (int) $u ] = true;
+        }
+        $viewers = [];
+        foreach ( array_keys( $ids ) as $uid ) {
+            $viewers[ $uid ] = $this->viewer( $school_id, $uid );
+        }
+
+        return $viewers;
+    }
+
+    /** Tell the people an event is for. Quiet when the calendar is not published or the event is a draft. */
+    public function announce_event( int $school_id, int $session_id, int $actor_id, int $event_id, string $verb ): int {
+        global $wpdb;
+        $e = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Schema::table( 'calendar_events' ) . ' WHERE id = %d AND school_id = %d', $event_id, $school_id ), ARRAY_A );
+        if ( ! $e ) {
+            return 0;
+        }
+        $e['class_ids'] = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT class_id FROM ' . Schema::table( 'calendar_event_classes' ) . ' WHERE event_id = %d AND school_id = %d', $event_id, $school_id ) ) );
+        $cal            = $this->calendar_for( $school_id, $session_id );
+        $published      = ( $cal['state'] ?? 'draft' ) === 'published';
+        $who            = self::who_to_tell( $e, $this->school_viewers( $school_id ), $published, $actor_id );
+        if ( empty( $who ) ) {
+            return 0;
+        }
+        $when = date_i18n( 'D j M Y', strtotime( (string) $e['starts_on'] ) );
+        $body = trim( $when . ( ! empty( $e['venue'] ) ? ' · ' . $e['venue'] : '' ) );
+
+        return ( new NotificationService() )->notify_many( $school_id, $who, NotificationService::CALENDAR_EVENT, $verb . ': ' . $e['title'], $body );
+    }
+
     // ── Reading ──────────────────────────────────────────────────────
 
     /** The calendar row for a session, created as a draft on first use. */
@@ -526,7 +596,9 @@ class CalendarService {
             if ( $owned !== $event_id ) {
                 return [ 'success' => false, 'errors' => [ 'That event was not found.' ] ];
             }
+            $was = $wpdb->get_row( $wpdb->prepare( "SELECT starts_on, ends_on, start_time, end_time, venue, status, published FROM {$t} WHERE id = %d", $event_id ), ARRAY_A );
             $wpdb->update( $t, $clean, [ 'id' => $event_id, 'school_id' => $school_id ] );
+            $verb = 'Updated';
         } else {
             $clean['created_by'] = $user_id;
             $wpdb->insert( $t, $clean );
@@ -539,6 +611,19 @@ class CalendarService {
         $wpdb->delete( Schema::table( 'calendar_event_classes' ), [ 'event_id' => $event_id, 'school_id' => $school_id ] );
         foreach ( $class_ids as $cid ) {
             $wpdb->insert( Schema::table( 'calendar_event_classes' ), [ 'school_id' => $school_id, 'event_id' => $event_id, 'class_id' => $cid ] );
+        }
+
+        // Tell the people it is for, but only when something they would care about is new: a new event, a moved date or time or
+        // place, or a cancellation. Fixing a typo in the description does not ping a whole school.
+        $verb   = $verb ?? 'New event';
+        $should = ! isset( $was ) || ! $was
+            || (string) $was['starts_on'] !== (string) ( $clean['starts_on'] ?? '' ) || (string) $was['ends_on'] !== (string) ( $clean['ends_on'] ?? '' )
+            || (string) ( $was['start_time'] ?? '' ) !== (string) ( $clean['start_time'] ?? '' ) || (string) ( $was['end_time'] ?? '' ) !== (string) ( $clean['end_time'] ?? '' )
+            || (string) $was['venue'] !== (string) ( $clean['venue'] ?? '' ) || (int) $was['published'] !== (int) ( $clean['published'] ?? 0 )
+            || (string) $was['status'] !== (string) ( $clean['status'] ?? '' );
+        if ( $should ) {
+            if ( ( $clean['status'] ?? '' ) === 'cancelled' ) { $verb = 'Cancelled'; }
+            $this->announce_event( $school_id, $session_id, $user_id, $event_id, $verb );
         }
 
         return [ 'success' => true, 'id' => $event_id ];
@@ -556,7 +641,12 @@ class CalendarService {
             return [ 'success' => false, 'error' => 'That event was not found.' ];
         }
         if ( $row['status'] !== 'draft' ) {
+            $already = $row['status'] === 'cancelled';
             $wpdb->update( $t, [ 'status' => 'cancelled' ], [ 'id' => $event_id, 'school_id' => $school_id ] );
+            if ( ! $already ) {
+                $sid = (int) $wpdb->get_var( $wpdb->prepare( "SELECT session_id FROM {$t} WHERE id = %d", $event_id ) );
+                $this->announce_event( $school_id, $sid, get_current_user_id(), $event_id, 'Cancelled' );
+            }
 
             return [ 'success' => true, 'cancelled' => true ];
         }
@@ -574,13 +664,22 @@ class CalendarService {
         if ( ! in_array( $state, [ 'draft', 'published', 'archived' ], true ) ) {
             return [ 'success' => false, 'error' => 'Unknown state.' ];
         }
-        $this->calendar_for( $school_id, $session_id );
+        $before = (string) ( $this->calendar_for( $school_id, $session_id )['state'] ?? 'draft' );
         global $wpdb;
         $wpdb->update(
             Schema::table( 'academic_calendars' ),
             [ 'state' => $state, 'published_at' => $state === 'published' ? current_time( 'mysql', true ) : null, 'published_by' => $state === 'published' ? $user_id : null ],
             [ 'school_id' => $school_id, 'session_id' => $session_id ]
         );
+        // Going live is news once, for everyone, not once per event.
+        if ( $state === 'published' && $before !== 'published' ) {
+            $title = (string) $wpdb->get_var( $wpdb->prepare( 'SELECT title FROM ' . Schema::table( 'academic_sessions' ) . ' WHERE id = %d AND school_id = %d', $session_id, $school_id ) );
+            $who   = [];
+            foreach ( $this->school_viewers( $school_id ) as $uid => $v ) {
+                if ( $uid !== $user_id ) { $who[] = $uid; }
+            }
+            ( new NotificationService() )->notify_many( $school_id, $who, NotificationService::CALENDAR_EVENT, 'The academic calendar is published' . ( $title !== '' ? ': ' . $title : '' ), 'See the term dates, exams and events for the year.' );
+        }
 
         return [ 'success' => true ];
     }

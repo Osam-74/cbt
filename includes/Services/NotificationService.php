@@ -40,6 +40,8 @@ class NotificationService {
     public const PASSWORD_RESET     = 'password_reset';
     public const ANNOUNCEMENT       = 'announcement';
     public const MESSAGE_RECEIVED   = 'message_received';
+    public const CALENDAR_EVENT     = 'calendar_event';
+    public const TIMETABLE_PUBLISHED = 'timetable_published';
     public const EXAM_PREP_OPENED    = 'exam_prep_opened';
     public const QUESTION_SUBMITTED  = 'question_submitted';
     public const QUESTION_WITHDRAWN = 'question_withdrawn';
@@ -60,6 +62,8 @@ class NotificationService {
             self::PASSWORD_RESET     => 'Password reset',
             self::ANNOUNCEMENT       => 'Announcement',
             self::MESSAGE_RECEIVED   => 'New message',
+            self::CALENDAR_EVENT     => 'Calendar update',
+            self::TIMETABLE_PUBLISHED => 'Timetable published',
             self::EXAM_PREP_OPENED    => 'Exam prep opened',
             self::QUESTION_SUBMITTED  => 'Questions submitted',
             self::QUESTION_WITHDRAWN => 'Submission withdrawn',
@@ -88,6 +92,8 @@ class NotificationService {
             self::SCORE_SUBMITTED    => '/portal/exams/questions/',
             self::PROMOTION_APPROVED => '/portal/student/',
             self::MESSAGE_RECEIVED   => '/portal/account/notifications/',
+            self::CALENDAR_EVENT     => '/portal/calendar/',
+            self::TIMETABLE_PUBLISHED => '/portal/calendar/timetable/',
             self::ANNOUNCEMENT       => '/portal/account/notifications/',
             self::EXAM_PREP_OPENED    => '/portal/exams/questions/',
             self::QUESTION_SUBMITTED  => '/portal/exams/questions/',

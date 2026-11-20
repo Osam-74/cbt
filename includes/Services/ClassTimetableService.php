@@ -492,7 +492,8 @@ class ClassTimetableService {
             return [ 'success' => false, 'error' => 'You can only publish the timetable of a class you are class teacher of.' ];
         }
         global $wpdb;
-        $t = Schema::table( 'timetable_publication' );
+        $t      = Schema::table( 'timetable_publication' );
+        $was_on = $this->is_published( $school_id, $session_id, $class_id );
         $wpdb->query( $wpdb->prepare(
             "INSERT INTO {$t} (school_id, session_id, class_id, published_at, published_by) VALUES (%d, %d, %d, %s, %d)
              ON DUPLICATE KEY UPDATE published_at = VALUES(published_at), published_by = VALUES(published_by)",
@@ -501,8 +502,37 @@ class ClassTimetableService {
         if ( ! $publish ) {
             $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET published_at = NULL WHERE session_id = %d AND class_id = %d AND school_id = %d", $session_id, $class_id, $school_id ) );
         }
+        // Tell the class once, when it goes live: not on a re-save, and not when it is withdrawn.
+        if ( $publish && ! $was_on ) {
+            $this->tell_class( $school_id, $class_id, $user_id );
+        }
 
         return [ 'success' => true ];
+    }
+
+    /** The people who read a class timetable: its students, their parents, and the teachers who teach it. Never the person publishing. */
+    public static function class_audience( int $school_id, int $class_id ): array {
+        global $wpdb;
+        $ids = [];
+        $q   = [
+            'SELECT st.wp_user_id FROM ' . Schema::table( 'enrollments' ) . ' e JOIN ' . Schema::table( 'students' ) . ' st ON st.id = e.student_id WHERE st.school_id = %d AND e.class_id = %d',
+            'SELECT g.wp_user_id FROM ' . Schema::table( 'enrollments' ) . ' e JOIN ' . Schema::table( 'guardian_student' ) . ' gs ON gs.student_id = e.student_id JOIN ' . Schema::table( 'guardians' ) . ' g ON g.id = gs.guardian_id WHERE g.school_id = %d AND e.class_id = %d',
+            'SELECT sf.wp_user_id FROM ' . Schema::table( 'staff_assignments' ) . ' sa JOIN ' . Schema::table( 'staff' ) . ' sf ON sf.id = sa.staff_id WHERE sf.school_id = %d AND sa.class_id = %d',
+        ];
+        foreach ( $q as $sql ) {
+            foreach ( (array) $wpdb->get_col( $wpdb->prepare( $sql, $school_id, $class_id ) ) as $u ) {
+                if ( (int) $u > 0 ) { $ids[ (int) $u ] = true; }
+            }
+        }
+
+        return array_keys( $ids );
+    }
+
+    private function tell_class( int $school_id, int $class_id, int $actor_id ): void {
+        global $wpdb;
+        $name = (string) $wpdb->get_var( $wpdb->prepare( 'SELECT display_name FROM ' . Schema::table( 'classes' ) . ' WHERE id = %d AND school_id = %d', $class_id, $school_id ) );
+        $who  = array_values( array_diff( self::class_audience( $school_id, $class_id ), [ $actor_id ] ) );
+        ( new NotificationService() )->notify_many( $school_id, $who, NotificationService::TIMETABLE_PUBLISHED, ( $name !== '' ? $name . ' timetable' : 'Class timetable' ) . ' is published', 'Open it to see your week.' );
     }
 
     /**
