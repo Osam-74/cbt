@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.32.0
+Stable tag: 3.34.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,18 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.33.0 =
+- English comprehension passages: a teacher ticks "Comprehension passage" on the question form, writes the instruction and the passage once, and adds the questions that go with it. The instruction and passage stay on screen for every one of those questions, and the questions keep the order they were written in.
+- A comprehension passage and its questions are never split. When a paper uses fewer questions than the question bank holds, each student now gets whole passages with all of their questions, or none of them. Before, a student could be given a passage with only some of its questions.
+- CSV import understands passages: give the passage its own row with a label such as P1, and put the same label on each question that uses it. A label with no passage is stopped before anything is saved.
+- When a paper is filled, you are told if a passage will reach students with fewer questions than were written (for example a question is not approved yet or has no correct answer marked), or if the paper's size cannot be met without splitting a passage.
+- The old tick-and-link panel now shows only when there are questions that still need a passage, and the long explanation is gone.
+- WAEC papers: a question's section was being saved as "0" instead of its name (Antonyms, Synonyms, Cloze, Essay and so on), so the paper structure panel showed nothing written, cloze gaps could be shuffled out of order and the five essay topics were not offered to the student as "answer one". Sections now save under their own names whether you type a question, paste it or import a CSV, and the panel, the cloze order and the essay choice work again.
+- WAEC comprehension and summary questions are now attached to the passage you saved for them. Before, the questions were saved without it and the student saw questions with nothing to read.
+- A theory question's marking guide is now saved in its own place for every section.
+- Questions already saved with the section "0" cannot be told apart afterwards, so they are left exactly as they are. Nothing is removed or changed on update.
+- One new optional column is added to passages on update. No existing school, student, question, passage or result is changed or removed.
 
 = 3.32.0 =
 - New "Calendar" menu: the Academic Calendar (a month view of terms, examinations, holidays and school events, with repeats, reminders and who each event is for) and the Class Timetable (a weekly grid per class). The school office runs the calendar and the bell schedule; a class teacher edits the timetable of their own class only. Nothing is visible to staff, students or parents until it is published.

@@ -777,7 +777,7 @@ $this->ensure_column( $students_table, 'registration_number', "ALTER TABLE {$stu
             ) );
             if ( ! in_array( 'series_id', $index_cols, true ) ) {
                 $wpdb->query( "ALTER TABLE {$sets_table} DROP INDEX scope" );
-                $wpdb->query( "ALTER TABLE {$sets_table} ADD UNIQUE KEY scope (school_id, session_id, term_id, subject_id, level_id, department_id, exam_type, series_id)" );
+                $wpdb->query( "ALTER TABLE {$sets_table} ADD UNIQUE KEY scope (school_id, session_id, term_id, subject_id, level_id, department_id, exam_type, series_id, waec_mode)" );
             }
         }
 

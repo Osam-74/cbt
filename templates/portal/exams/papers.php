@@ -192,6 +192,130 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
         <?php endif; ?>
     </section>
 
+    <?php
+    // WAEC practice is its own thing: teachers write it in their WAEC bank, and it reaches students only when the
+    // office opens a window here. English subjects and senior classes only, with the approved WAEC questions counted
+    // so the office can see whether there is enough to build a paper before pressing the button.
+    $waec_sets_table = \EduCBTPro\Core\Schema::table( 'question_sets' );
+    // Own copies of the table names: this page reuses short variable names further up, and one of them was empty here.
+    $waec_q_table    = \EduCBTPro\Core\Schema::table( 'questions' );
+    $waec_papers_t   = \EduCBTPro\Core\Schema::table( 'exam_papers' );
+    $waec_subjects_t = \EduCBTPro\Core\Schema::table( 'subjects_v2' );
+    $waec_classes_t  = \EduCBTPro\Core\Schema::table( 'classes' );
+    $waec_subjects   = [];
+
+    foreach ( $subjects as $sub ) {
+        if ( stripos( (string) $sub['name'], 'english' ) === false ) {
+            continue;
+        }
+
+        $count = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT COUNT(DISTINCT q.id) FROM {$waec_q_table} q
+                 INNER JOIN {$waec_sets_table} qs ON qs.id = q.question_set_id AND qs.waec_mode = 1
+                 INNER JOIN (
+                     SELECT question_id, COUNT(*) AS total, SUM(is_correct) AS correct
+                     FROM " . \EduCBTPro\Core\Schema::table( 'question_options' ) . " GROUP BY question_id
+                 ) o ON o.question_id = q.id
+                 WHERE q.school_id = %d AND q.subject_id = %d AND q.status = 'active' AND q.approval_status = 'approved'
+                   AND o.total >= 2 AND o.correct >= 1",
+                $school_id,
+                (int) $sub['id']
+            )
+        );
+
+        $waec_subjects[] = [ 'id' => (int) $sub['id'], 'name' => (string) $sub['name'], 'ready' => $count ];
+    }
+
+    $waec_classes = array_values( array_filter( $classes, static function ( $c ): bool {
+        return (string) ( $c['stage'] ?? '' ) === 'senior';
+    } ) );
+
+    $waec_open = (array) $wpdb->get_results(
+        $wpdb->prepare(
+            "SELECT p.id, p.closes_at, s.name AS subject_name, c.display_name AS class_name
+             FROM {$waec_papers_t} p
+             INNER JOIN {$waec_subjects_t} s ON s.id = p.subject_id
+             LEFT JOIN {$waec_classes_t} c ON c.id = p.class_id
+             WHERE p.school_id = %d AND p.waec_mode = 1 AND p.status = 'published'
+             ORDER BY p.closes_at ASC",
+            $school_id
+        ),
+        ARRAY_A
+    );
+    ?>
+    <?php if ( ! empty( $waec_subjects ) && ! empty( $waec_classes ) && \EduCBTPro\Core\Gate::allows( \EduCBTPro\Core\Capabilities::MANAGE_EXAM_SERIES ) ) : ?>
+    <section class="educbt-card" id="waec-practice-card">
+        <h2>WAEC practice for students</h2>
+        <p class="educbt-muted" style="margin-bottom:10px">
+            Separate from the school's own English examination. Students see it only once you open it here, it
+            closes by itself at the time you choose, and it does not count towards results. It is built only from
+            WAEC practice questions that teachers have written and had approved.
+        </p>
+
+        <?php if ( ! empty( $waec_open ) ) : ?>
+            <table class="educbt-table" style="margin-bottom:14px">
+                <thead><tr><th>Open now</th><th>Class</th><th>Closes</th><th></th></tr></thead>
+                <tbody>
+                <?php foreach ( $waec_open as $o ) : ?>
+                    <tr>
+                        <td><?php echo esc_html( (string) $o['subject_name'] ); ?></td>
+                        <td><?php echo esc_html( (string) ( $o['class_name'] ?? '' ) ); ?></td>
+                        <td><?php echo esc_html( get_date_from_gmt( (string) $o['closes_at'], 'j M Y, g:i a' ) ); ?></td>
+                        <td>
+                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline">
+                                <input type="hidden" name="action" value="educbt_unpublish_paper">
+                                <?php wp_nonce_field( 'educbt_unpublish_paper' ); ?>
+                                <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) (int) $o['id'] ); ?>">
+                                <button type="submit" class="educbt-btn educbt-btn--ghost">Close now</button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        <?php endif; ?>
+
+        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="educbt-form">
+            <input type="hidden" name="action" value="educbt_publish_waec_practice">
+            <?php wp_nonce_field( 'educbt_publish_waec_practice' ); ?>
+            <div class="educbt-grid">
+                <div>
+                    <label for="waec_subject">Subject</label>
+                    <select id="waec_subject" name="subject_id" required>
+                        <?php foreach ( $waec_subjects as $ws ) : ?>
+                            <option value="<?php echo esc_attr( (string) $ws['id'] ); ?>">
+                                <?php echo esc_html( $ws['name'] . ' (' . $ws['ready'] . ' approved WAEC question' . ( $ws['ready'] === 1 ? '' : 's' ) . ')' ); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label for="waec_class">Class</label>
+                    <select id="waec_class" name="class_id" required>
+                        <?php foreach ( $waec_classes as $wc ) : ?>
+                            <option value="<?php echo esc_attr( (string) $wc['id'] ); ?>"><?php echo esc_html( (string) ( $wc['display_name'] ?? $wc['name'] ?? '' ) ); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label for="waec_count">Questions per student</label>
+                    <input id="waec_count" name="question_count" type="number" min="1" value="40">
+                </div>
+                <div>
+                    <label for="waec_minutes">Minutes</label>
+                    <input id="waec_minutes" name="duration_minutes" type="number" min="5" value="60">
+                </div>
+                <div>
+                    <label for="waec_closes">Closes on</label>
+                    <input id="waec_closes" name="closes_at" type="datetime-local" required>
+                </div>
+            </div>
+            <button type="submit" class="educbt-btn educbt-btn--primary" style="margin-top:12px">Open WAEC practice</button>
+        </form>
+    </section>
+    <?php endif; ?>
+
     <section class="educbt-card">
         <h2>Question bank</h2>
 

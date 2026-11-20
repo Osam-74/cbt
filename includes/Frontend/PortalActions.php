@@ -59,6 +59,7 @@ class PortalActions {
         add_action( 'admin_post_educbt_set_question_window', [ $this, 'set_question_window' ] );
         add_action( 'admin_post_educbt_delete_series', [ $this, 'delete_series' ] );
         add_action( 'admin_post_educbt_create_practice', [ $this, 'create_practice' ] );
+        add_action( 'admin_post_educbt_publish_waec_practice', [ $this, 'publish_waec_practice' ] );
         add_action( 'admin_post_educbt_generate_timetable', [ $this, 'generate_timetable' ] );
         add_action( 'admin_post_educbt_notify_class_teachers', [ $this, 'notify_class_teachers' ] );
         add_action( 'admin_post_educbt_create_ca_test', [ $this, 'create_ca_test' ] );
@@ -1834,6 +1835,7 @@ class PortalActions {
                 'composed'    => (int) ( $composed['selected'] ?? 0 ),
                 'compose_error' => (string) ( $composed['error'] ?? '' ),
                 'warnings'    => $result['warnings'] ?? [],
+                'passage_warnings' => $composed['warnings'] ?? [],
             ]
         );
     }
@@ -1896,6 +1898,96 @@ class PortalActions {
                 'paper_id'      => (int) $result['paper_id'],
                 'composed'      => (int) ( $composed['selected'] ?? 0 ),
                 'compose_error' => (string) ( $composed['error'] ?? '' ),
+                'passage_warnings' => $composed['warnings'] ?? [],
+            ]
+        );
+    }
+
+    /**
+     * Open a WAEC practice window for one class and subject.
+     *
+     * This is the school office's own act. Teachers write the WAEC practice questions in their own bank; nothing
+     * reaches students until this button is pressed, and the paper closes by itself at the time given. It is a
+     * practice paper, so it needs no access code, does not count towards results and does not appear on the
+     * exam timetable, and it draws only from WAEC question sets so the school's normal examination is untouched.
+     */
+    public function publish_waec_practice(): void {
+        [ $school_id ] = $this->context( 'educbt_publish_waec_practice' );
+
+        if ( ! Gate::allows( Capabilities::MANAGE_EXAM_SERIES ) ) {
+            $this->fail( 'Only the exam office can open a WAEC practice window.' );
+        }
+
+        $subject_id = absint( $_POST['subject_id'] ?? 0 );
+        $class_id   = absint( $_POST['class_id'] ?? 0 );
+        $closes     = trim( (string) wp_unslash( $_POST['closes_at'] ?? '' ) );
+
+        if ( $closes === '' || strtotime( $closes ) === false || strtotime( get_gmt_from_date( $closes ) . ' UTC' ) <= time() ) {
+            $this->fail( 'Choose a closing date and time in the future, so students know when the practice ends.' );
+        }
+
+        $papers = new \EduCBTPro\Services\ExamPaperService();
+        $result = $papers->create_paper(
+            $school_id,
+            [
+                'series_id'        => 0,
+                'waec_mode'        => 1,
+                'subject_id'       => $subject_id,
+                'class_id'         => $class_id,
+                'scheduled_at'     => current_time( 'mysql' ),
+                'closes_at'        => $closes,
+                'duration_minutes' => absint( $_POST['duration_minutes'] ?? 60 ),
+                'question_count'   => absint( $_POST['question_count'] ?? 40 ),
+                'delivery_mode'    => 'cbt',
+            ]
+        );
+
+        $plain = static function ( array $codes ): string {
+            $first = (string) ( $codes[0] ?? '' );
+
+            if ( strpos( $first, 'insufficient_questions' ) === 0 || strpos( $first, 'insufficient_usable_questions' ) === 0 ) {
+                $counts = (string) substr( $first, (int) strpos( $first, ':' ) + 1 );
+
+                return 'There are not enough approved WAEC practice questions for that subject yet (' . $counts . '). Ask the teacher to finish and submit their WAEC questions first.';
+            }
+
+            if ( $first === 'subject_required' ) {
+                return 'Choose a subject.';
+            }
+
+            if ( $first === 'class_required' ) {
+                return 'Choose a class.';
+            }
+
+            return 'The WAEC practice could not be opened (' . ( $first !== '' ? $first : 'unknown' ) . ').';
+        };
+
+        if ( empty( $result['success'] ) ) {
+            $this->fail( $plain( (array) ( $result['errors'] ?? [] ) ) );
+        }
+
+        $paper_id = (int) $result['paper_id'];
+        $composed = $papers->compose( $school_id, $paper_id );
+
+        if ( empty( $composed['success'] ) ) {
+            // Nothing is left half-made: a brand-new practice paper that cannot be filled is removed again.
+            global $wpdb;
+            $wpdb->delete( \EduCBTPro\Core\Schema::table( 'paper_questions' ), [ 'paper_id' => $paper_id ], [ '%d' ] );
+            $wpdb->delete( \EduCBTPro\Core\Schema::table( 'exam_papers' ), [ 'id' => $paper_id, 'school_id' => $school_id ], [ '%d', '%d' ] );
+            $this->fail( $plain( [ (string) ( $composed['error'] ?? 'compose_failed' ) ] ) );
+        }
+
+        $published = $papers->publish( $school_id, $paper_id );
+
+        if ( empty( $published['success'] ) ) {
+            $this->fail( $plain( (array) ( $published['errors'] ?? [] ) ) );
+        }
+
+        $this->succeed(
+            [
+                'type'     => 'waec_practice',
+                'paper_id' => $paper_id,
+                'composed' => (int) ( $composed['selected'] ?? 0 ),
             ]
         );
     }
@@ -2040,6 +2132,7 @@ class PortalActions {
         $this->succeed( [
             'type'     => 'recomposed',
             'selected' => (int) ( $result['selected'] ?? 0 ),
+            'passage_warnings' => $result['warnings'] ?? [],
         ] );
     }
 

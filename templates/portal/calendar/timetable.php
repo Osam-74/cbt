@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 use EduCBTPro\Core\Schema;
 use EduCBTPro\Services\CalendarService;
-use EduCBTPro\Services\TimetableService as T;
+use EduCBTPro\Services\ClassTimetableService as T;
 
 $school_id  = (int) $educbt['school_id'];
 $user_id    = get_current_user_id();

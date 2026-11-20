@@ -510,12 +510,14 @@ $type = (string) ( $result['type'] ?? '' );
             </div>
         <?php else : ?>
             <p><?php echo esc_html( (string) (int) $result['composed'] ); ?> questions were selected from your approved question bank.</p>
+            <?php $passage_warnings = $result['passage_warnings'] ?? []; include __DIR__ . '/passage-warnings.php'; ?>
             <p>Click <strong>Publish to students</strong> below when you are ready for students to take it.</p>
         <?php endif; ?>
 
     <?php elseif ( $type === 'recomposed' ) : ?>
         <h2>Questions filled</h2>
         <p><?php echo esc_html( (string) (int) $result['selected'] ); ?> questions were pulled from the approved question bank.</p>
+        <?php $passage_warnings = $result['passage_warnings'] ?? []; include __DIR__ . '/passage-warnings.php'; ?>
         <p class="educbt-muted">Now click <strong>Publish to students</strong> to make the test available.</p>
 
     <?php elseif ( $type === 'exam_prep_opened' ) : ?>

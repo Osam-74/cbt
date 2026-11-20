@@ -251,8 +251,10 @@ class AttemptService {
         }
 
         if ( count( $objective_rows ) > $per_student_objective && $per_student_objective > 0 ) {
-            shuffle( $objective_rows );
-            $objective_rows = array_slice( $objective_rows, 0, $per_student_objective );
+            // Draw whole passage blocks, never part of one: a passage given with half its questions (or none) is a
+            // broken paper. With no passages in the pool this is the same shuffle-and-slice as before.
+            $drawn          = ( new PassageService() )->draw_for_student( $objective_rows, $per_student_objective );
+            $objective_rows = $drawn['rows'];
         }
 
         $ordered = [];

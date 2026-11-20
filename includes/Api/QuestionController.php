@@ -204,6 +204,17 @@ class QuestionController {
             ]
         );
 
+        // Link several questions of a set to one passage, in reading order.
+        register_rest_route(
+            self::NAMESPACE,
+            '/question-sets/(?P<set_id>\d+)/passage-link',
+            [
+                'methods'             => 'POST',
+                'callback'            => [ $this, 'link_passage' ],
+                'permission_callback' => static fn(): bool => is_user_logged_in() && Gate::allows( Capabilities::WRITE_QUESTIONS ),
+            ]
+        );
+
         // Passages — shared stimulus (comprehension, cloze, instructions).
         register_rest_route(
             self::NAMESPACE,
@@ -941,6 +952,11 @@ class QuestionController {
             $data['passage_id'] = absint( $passage ) ?: null;
         }
 
+        $section = $request->get_param( 'section' );
+        if ( $section !== null ) {
+            $data['section'] = (string) $section;
+        }
+
         foreach ( [ 'explanation', 'marking_guide' ] as $key ) {
             $value = $request->get_param( $key );
             if ( $value !== null ) {
@@ -959,6 +975,7 @@ class QuestionController {
                 'not_assigned'       => 'You are not assigned to this subject/class.',
                 'set_not_found'      => 'Question set not found.',
                 'question_not_found' => 'That question is not in this set.',
+                'passage_not_found'  => 'That passage was not found.',
                 'no_correct_answer'  => 'Mark which option is correct.',
                 'min_two_options'    => 'Give at least two options.',
             ];
@@ -1218,6 +1235,36 @@ class QuestionController {
         }
 
         return rest_ensure_response( $passage );
+    }
+
+    /**
+     * POST /question-sets/{set_id}/passage-link   { passage_id, question_ids: [..in reading order..] }
+     * passage_id 0 releases the listed questions from any passage.
+     */
+    public function link_passage( $request ) {
+        $school_id = absint( ( new TenantContext() )->get_school_id() ?? 0 );
+        $set_id    = absint( $request['set_id'] ?? 0 );
+        $result    = ( new QuestionSetService() )->link_questions_to_passage(
+            $school_id,
+            $set_id,
+            absint( $request->get_param( 'passage_id' ) ?? 0 ),
+            (array) ( $request->get_param( 'question_ids' ) ?? [] )
+        );
+
+        if ( empty( $result['success'] ) ) {
+            $messages = [
+                'set_not_found'     => 'Question set not found.',
+                'set_locked'        => 'This set is locked.',
+                'not_assigned'      => 'You are not assigned to this subject/class.',
+                'passage_not_found' => 'That passage was not found.',
+                'question_not_in_set' => 'One of those questions is not in this set.',
+            ];
+            $code = (string) ( $result['error'] ?? '' );
+
+            return new \WP_Error( 'educbt_passage_link_failed', $messages[ $code ] ?? 'Could not link the questions.', [ 'status' => 400, 'reason' => $code ] );
+        }
+
+        return [ 'success' => true, 'linked' => (int) ( $result['linked'] ?? 0 ) ];
     }
 
     public function delete_passage( $request ) {

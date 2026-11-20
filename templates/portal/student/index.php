@@ -106,7 +106,7 @@ $attempts_table = \EduCBTPro\Core\Schema::table( 'attempts' );
 $available_tests = (array) $wpdb->get_results(
     $wpdb->prepare(
         "SELECT p.id, p.scheduled_at, p.closes_at, p.duration_seconds, p.question_count, p.is_practice,
-                p.requires_access_code, p.access_code, p.status, p.delivery_mode,
+                p.requires_access_code, p.access_code, p.status, p.delivery_mode, p.waec_mode,
                 s.name AS subject_name,
                 (SELECT a.id FROM {$attempts_table} a
                   WHERE a.paper_id = p.id AND a.student_id = %d
@@ -145,7 +145,7 @@ $ca_completed = (int) $wpdb->get_var(
     $wpdb->prepare(
         "SELECT COUNT(*) FROM {$attempts_table} at
          INNER JOIN {$papers_table} p ON p.id = at.paper_id
-         WHERE at.student_id = %d AND at.school_id = %d AND p.is_practice = 1
+         WHERE at.student_id = %d AND at.school_id = %d AND p.is_practice = 1 AND p.waec_mode = 0
            AND at.status IN ('submitted','graded')",
         $student_id, $school_id
     )
@@ -165,7 +165,7 @@ $exams_completed = (int) $wpdb->get_var(
 $total_ca = (int) $wpdb->get_var(
     $wpdb->prepare(
         "SELECT COUNT(*) FROM {$papers_table} p
-         WHERE p.school_id = %d AND p.status = 'published' AND p.is_practice = 1
+         WHERE p.school_id = %d AND p.status = 'published' AND p.is_practice = 1 AND p.waec_mode = 0
            AND (p.closes_at IS NULL OR p.closes_at > %s)
            AND (
                EXISTS (SELECT 1 FROM {$registered_t} rs WHERE rs.student_id = %d AND rs.subject_id = p.subject_id)
@@ -419,7 +419,13 @@ $educbt_body = static function () use (
                         <div class="edu-agenda__row" style="align-items:center;justify-content:space-between">
                             <span class="edu-agenda__text" style="flex:1">
                                 <strong><?php echo esc_html( $test['subject_name'] ); ?></strong>
+                                <?php if ( ! empty( $test['waec_mode'] ) ) : ?>
+                                    <span style="font-size:.72rem;font-weight:700;background:#0F2818;color:#CBEB6E;border-radius:999px;padding:2px 9px;margin-left:6px">WAEC Practice</span>
+                                <?php endif; ?>
                                 <span style="font-size:.8rem"><?php echo esc_html( (string) $q_count ); ?> questions</span>
+                                <?php if ( ! empty( $test['waec_mode'] ) && ! empty( $test['closes_at'] ) ) : ?>
+                                    <span style="font-size:.78rem;display:block;opacity:.75">Closes <?php echo esc_html( get_date_from_gmt( (string) $test['closes_at'], 'j M, g:i a' ) ); ?></span>
+                                <?php endif; ?>
                             </span>
                             <?php if ( $is_published ) : ?>
                                 <a class="edu-ticket__btn" href="<?php echo esc_url( $exam_url ); ?>" style="padding:6px 16px;font-size:.85rem">

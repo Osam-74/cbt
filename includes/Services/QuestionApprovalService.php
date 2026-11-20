@@ -633,11 +633,18 @@ class QuestionApprovalService {
     /**
      * How many approved questions a subject has, for the paper composer.
      */
-    public function approved_count( int $school_id, int $subject_id ): int {
+    public function approved_count( int $school_id, int $subject_id, bool $waec = false ): int {
         global $wpdb;
 
         $questions = $wpdb->prefix . 'educbt_questions';
         $opts      = Schema::table( 'question_options' );
+
+        // Same bank rule as ExamPaperService::compose(): a WAEC practice paper counts only WAEC sets, every other
+        // paper counts the school's own questions (including those that belong to no set).
+        $sets_table = Schema::table( 'question_sets' );
+        $bank       = $waec
+            ? " AND q.question_set_id IN (SELECT id FROM {$sets_table} WHERE school_id = " . (int) $school_id . ' AND waec_mode = 1)'
+            : " AND (q.question_set_id IS NULL OR q.question_set_id = 0 OR q.question_set_id NOT IN (SELECT id FROM {$sets_table} WHERE school_id = " . (int) $school_id . ' AND waec_mode = 1))';
 
         // Must match compose()'s eligibility criteria: approved, active, AND
         // has at least 2 options with at least 1 correct answer. Counting without
@@ -652,7 +659,7 @@ class QuestionApprovalService {
                      ) o ON o.question_id = q.id
                      WHERE q.school_id = %d AND q.subject_id = %d
                        AND q.status = 'active' AND q.approval_status = %s
-                       AND o.total >= 2 AND o.correct >= 1",
+                       AND o.total >= 2 AND o.correct >= 1" . $bank,
                     $school_id,
                     $subject_id,
                     self::APPROVED

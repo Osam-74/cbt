@@ -595,6 +595,68 @@ class Migrations {
             // create_tables() only creates the original v1 tables and would create none of them.
             \EduCBTPro\Core\Schema::install();
         } );
+
+        // 12.7.0 (plugin 3.33.0) — a comprehension passage carries its own instruction ("Read the passage and
+        // answer questions 1 to 5"), written once on the passage instead of repeated on every question.
+        // One NULLable column is added, only when it is missing. No existing passage or question row is read,
+        // changed or removed, so updating a live school cannot lose data.
+        $manager->register( '12.7.0', static function ( $wpdb ): void {
+            $passages = \EduCBTPro\Core\Schema::table( 'passages' );
+
+            if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$passages} LIKE 'instructions'" ) ) ) {
+                $wpdb->query( "ALTER TABLE {$passages} ADD COLUMN instructions text DEFAULT NULL AFTER title" );
+            }
+        } );
+
+        // 12.8.0 (plugin 3.33.0) — A WAEC practice paper and the school's own paper can now exist side by side.
+        //
+        // The "scope" key allowed ONE question set per school, session, term, subject, class, exam type and
+        // series, so a WAEC set and an ordinary set for the same subject collided and the second one failed
+        // with "Could not create question set". The code already treats them as two different papers.
+        //
+        // The key is WIDENED to include waec_mode. It is built under a temporary name first and the old key is
+        // dropped only afterwards, so there is never a moment without a unique key, and no row is read,
+        // changed or removed. A wider key accepts everything the old one accepted, so it cannot fail on
+        // existing data.
+        $manager->register( '12.8.0', static function ( $wpdb ): void {
+            $sets = \EduCBTPro\Core\Schema::table( 'question_sets' );
+
+            $has_waec_in_key = static function () use ( $wpdb, $sets ): bool {
+                $cols = $wpdb->get_col( "SHOW INDEX FROM {$sets} WHERE Key_name = 'scope'", 4 );
+
+                return in_array( 'waec_mode', (array) $cols, true );
+            };
+
+            if ( $has_waec_in_key() ) {
+                return;
+            }
+
+            $wpdb->query( "ALTER TABLE {$sets} DROP INDEX scope_next" );
+            $built = $wpdb->query(
+                "ALTER TABLE {$sets}
+                 ADD UNIQUE KEY scope_next (school_id, session_id, term_id, subject_id, level_id, department_id, exam_type, series_id, waec_mode)"
+            );
+
+            if ( false === $built ) {
+                return; // Leave the old key exactly as it was; nothing has changed.
+            }
+
+            $wpdb->query( "ALTER TABLE {$sets} DROP INDEX scope" );
+            $wpdb->query( "ALTER TABLE {$sets} RENAME INDEX scope_next TO scope" );
+        } );
+
+        // 12.9.0 (plugin 3.33.0) — A paper can be a WAEC practice paper.
+        //
+        // One column is added, only when missing, defaulting to 0 so every paper that already exists stays an
+        // ordinary paper. It tells the paper builder which questions to draw: a WAEC practice paper draws only
+        // from WAEC question sets and an ordinary paper never draws from them. Nothing is read, changed or removed.
+        $manager->register( '12.9.0', static function ( $wpdb ): void {
+            $papers = \EduCBTPro\Core\Schema::table( 'exam_papers' );
+
+            if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$papers} LIKE 'waec_mode'" ) ) ) {
+                $wpdb->query( "ALTER TABLE {$papers} ADD COLUMN waec_mode tinyint(1) NOT NULL DEFAULT 0 AFTER is_practice" );
+            }
+        } );
     }
 
 }

@@ -373,6 +373,7 @@ class Schema {
             class_level varchar(50) NOT NULL DEFAULT '',
             title varchar(191) NOT NULL DEFAULT '',
             passage_type varchar(30) NOT NULL DEFAULT 'comprehension',
+            instructions text DEFAULT NULL,
             body longtext DEFAULT NULL,
             image varchar(255) NOT NULL DEFAULT '',
             author_staff_id bigint(20) unsigned DEFAULT NULL,
@@ -453,6 +454,7 @@ class Schema {
             allow_review tinyint(1) NOT NULL DEFAULT 0,
             venue varchar(150) NOT NULL DEFAULT '',
             is_practice tinyint(1) NOT NULL DEFAULT 0,
+            waec_mode tinyint(1) NOT NULL DEFAULT 0,
             delivery_mode varchar(10) NOT NULL DEFAULT 'cbt',
             objective_per_student int(11) NOT NULL DEFAULT 0,
             status varchar(20) NOT NULL DEFAULT 'draft',
@@ -863,7 +865,7 @@ class Schema {
             created_at datetime DEFAULT CURRENT_TIMESTAMP,
             updated_at datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY  (id),
-            UNIQUE KEY scope (school_id, session_id, term_id, subject_id, level_id, department_id, exam_type, series_id),
+            UNIQUE KEY scope (school_id, session_id, term_id, subject_id, level_id, department_id, exam_type, series_id, waec_mode),
             KEY teacher (school_id, teacher_id, status),
             KEY status (school_id, status)
         ) {$collate};";

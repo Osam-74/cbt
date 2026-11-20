@@ -79,6 +79,7 @@ class PassageService {
                 'class_level'     => sanitize_text_field( (string) ( $data['class_level'] ?? '' ) ),
                 'title'           => sanitize_text_field( (string) ( $data['title'] ?? '' ) ),
                 'passage_type'    => $type,
+                'instructions'    => trim( wp_kses_post( (string) ( $data['instructions'] ?? '' ) ) ) ?: null,
                 'body'            => $body,
                 'image'           => $image,
                 'author_staff_id' => $author_staff_id,
@@ -123,6 +124,10 @@ class PassageService {
 
         if ( isset( $data['body'] ) ) {
             $fields['body'] = wp_kses_post( (string) $data['body'] );
+        }
+
+        if ( isset( $data['instructions'] ) ) {
+            $fields['instructions'] = wp_kses_post( (string) $data['instructions'] );
         }
 
         if ( isset( $data['image'] ) ) {
@@ -229,6 +234,90 @@ class PassageService {
     }
 
     /**
+     * Can the target be reached exactly using whole units? Deterministic: it depends only on the sizes in the pool,
+     * never on a random draw, so a paper is not flagged on one shuffle and cleared on the next.
+     *
+     * @param array<int,array<string,mixed>> $questions Pool rows with passage_id.
+     * @return int How many questions short the BEST possible draw still falls (0 = can be filled exactly).
+     */
+    public function best_shortfall( array $questions, int $target ): int {
+        if ( $target <= 0 || count( $questions ) <= $target ) { return 0; }
+
+        $blocks = [];
+        $single = 0;
+        foreach ( $questions as $q ) {
+            $pid = absint( $q['passage_id'] ?? 0 );
+            if ( $pid > 0 ) { $blocks[ $pid ] = ( $blocks[ $pid ] ?? 0 ) + 1; } else { $single++; }
+        }
+
+        // Reachable totals using whole passages (each used at most once) plus any number of standalone questions.
+        $reach = [ 0 => true ];
+        foreach ( $blocks as $size ) {
+            $next = $reach;
+            foreach ( array_keys( $reach ) as $t ) {
+                if ( $t + $size <= $target ) { $next[ $t + $size ] = true; }
+            }
+            $reach = $next;
+        }
+        $best = 0;
+        foreach ( array_keys( $reach ) as $t ) {
+            $total = min( $target, $t + $single );   // standalone questions top up the remainder
+            if ( $total > $best ) { $best = $total; }
+        }
+        return $target - $best;
+    }
+
+    /**
+     * Choose which questions one student gets when the pool is larger than the paper.
+     *
+     * A passage and its questions are ONE unit. Drawing question by question (the old shuffle-then-slice) hands a
+     * student half of a passage's questions, or a passage with none, which is a broken paper. So whole passage blocks
+     * and standalone questions are shuffled as units and taken whole until the target is reached.
+     *
+     * A block that does not fit in what is left is skipped in favour of something that does, so a passage is never
+     * cut. If nothing else fits the paper falls short by the few questions that could not be placed, and the shortfall
+     * is returned so it can be seen rather than hidden. With no passages in the pool this is exactly the old draw.
+     *
+     * @param array<int,array<string,mixed>> $questions Pool rows with id, passage_id.
+     * @return array{rows:array<int,array<string,mixed>>,short_by:int}
+     */
+    public function draw_for_student( array $questions, int $target ): array {
+        if ( $target <= 0 || count( $questions ) <= $target ) {
+            return [ 'rows' => $questions, 'short_by' => 0 ];
+        }
+
+        $has_passage = false;
+        foreach ( $questions as $q ) {
+            if ( absint( $q['passage_id'] ?? 0 ) > 0 ) { $has_passage = true; break; }
+        }
+        if ( ! $has_passage ) {
+            shuffle( $questions );
+            return [ 'rows' => array_slice( $questions, 0, $target ), 'short_by' => 0 ];
+        }
+
+        $blocks = [];
+        $units  = [];
+        foreach ( $questions as $q ) {
+            $pid = absint( $q['passage_id'] ?? 0 );
+            if ( $pid > 0 ) { $blocks[ $pid ][] = $q; } else { $units[] = [ $q ]; }
+        }
+        foreach ( $blocks as $block ) { $units[] = $block; }
+        shuffle( $units );
+
+        $taken = [];
+        $count = 0;
+        foreach ( $units as $unit ) {
+            $size = count( $unit );
+            if ( $count + $size > $target ) { continue; }   // would overshoot or cut a passage: try the next unit
+            foreach ( $unit as $q ) { $taken[] = $q; }
+            $count += $size;
+            if ( $count === $target ) { break; }
+        }
+
+        return [ 'rows' => $taken, 'short_by' => max( 0, $target - $count ) ];
+    }
+
+    /**
      * THE ORDERING RULE.
      *
      * Given the questions selected for a paper, produce the delivery order such that
@@ -307,7 +396,7 @@ class PassageService {
 
         $rows = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT DISTINCT p.id, p.title, p.passage_type, p.body, p.image
+                "SELECT DISTINCT p.id, p.title, p.passage_type, p.instructions, p.body, p.image
                  FROM {$paper_questions} pq
                  INNER JOIN {$questions} q ON q.id = pq.question_id
                  INNER JOIN {$passages} p ON p.id = q.passage_id

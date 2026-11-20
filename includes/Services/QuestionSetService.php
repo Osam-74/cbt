@@ -228,6 +228,22 @@ class QuestionSetService {
     }
 
     /**
+     * wpdb format ("%d", "%f", "%s") for each question column, by name. Anything not listed is text.
+     *
+     * @param string[] $columns
+     * @return string[]
+     */
+    private static function question_formats( array $columns ): array {
+        $numbers = [
+            'question_set_id' => '%d', 'school_id' => '%d', 'subject_id' => '%d', 'created_by_staff' => '%d',
+            'passage_id' => '%d', 'passage_position' => '%d', 'sequence' => '%d', 'parent_id' => '%d',
+            'marks' => '%f',
+        ];
+
+        return array_map( static fn( string $c ): string => $numbers[ $c ] ?? '%s', $columns );
+    }
+
+    /**
      * Add a question to a set.
      *
      * @param array<string,mixed> $data Question data
@@ -260,6 +276,17 @@ class QuestionSetService {
         $marks       = (float) ( $data['marks'] ?? $set['default_marks'] );
         $source      = sanitize_key( (string) ( $data['source_method'] ?? 'manual' ) );
         $passage_id  = absint( $data['passage_id'] ?? 0 ) ?: null;
+        // A passage id from the form must belong to THIS school, or a forged id would attach another school's text.
+        if ( $passage_id && (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . Schema::table( 'passages' ) . " WHERE id = %d AND school_id = %d AND status = 'active'", $passage_id, $school_id ) ) !== $passage_id ) {
+            return [ 'success' => false, 'error' => 'passage_not_found' ];
+        }
+        // A question written into a passage goes to the end of its reading order, so questions added one after
+        // another keep the order they were written in (the student shuffle keeps a passage's questions in this order).
+        $passage_position = 0;
+        if ( $passage_id ) {
+            $last = $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(passage_position) FROM ' . $wpdb->prefix . 'educbt_questions WHERE school_id = %d AND passage_id = %d', $school_id, $passage_id ) );
+            $passage_position = $last === null ? 0 : ( (int) $last + 1 );
+        }
         $explanation = wp_kses_post( (string) ( $data['explanation'] ?? '' ) );
         $image_ref   = esc_url_raw( (string) ( $data['stem_image_id'] ?? '' ) );
 
@@ -297,6 +324,7 @@ class QuestionSetService {
             'approval_status'  => $can_approve ? 'approved' : 'pending',
             'created_by_staff' => $teacher_id > 0 ? $teacher_id : (int) ( $set['teacher_id'] ?? 0 ),
             'passage_id'       => $passage_id,
+            'passage_position' => $passage_position,
             'explanations'     => $explanation ?: null,
             'image_reference'  => $image_ref,
             'instructions'     => wp_kses_post( (string) ( $data['instructions'] ?? '' ) ) ?: null,
@@ -306,13 +334,14 @@ class QuestionSetService {
             'sequence'         => $next_seq,
         ];
 
-        $format = [ '%d', '%d', '%d', '%s', '%s', '%s', '%s', '%f', '%s', '%s', '%s', '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%d' ];
-
         // Theory questions: save marking guide.
         if ( $question_type === 'theory' ) {
             $insert_data['marking_guide'] = wp_kses_post( (string) ( $data['marking_guide'] ?? '' ) );
-            $format[] = '%s';
         }
+
+        // Each column gets its own format, looked up BY NAME. The old hand-counted list drifted by one slot, so a
+        // text column such as "section" was written through a number format and a WAEC section name was stored as 0.
+        $format = self::question_formats( array_keys( $insert_data ) );
 
         $wpdb->insert( $questions, $insert_data, $format );
 
@@ -512,8 +541,34 @@ class QuestionSetService {
         if ( isset( $data['difficulty'] ) ) {
             $update['difficulty'] = sanitize_key( (string) $data['difficulty'] );
         }
-        if ( isset( $data['passage_id'] ) ) {
-            $update['passage_id'] = absint( $data['passage_id'] ) ?: null;
+        if ( array_key_exists( 'passage_id', $data ) ) {
+            $pid = absint( $data['passage_id'] );
+            // A passage id must belong to THIS school: a forged id must never attach another school's text.
+            if ( $pid > 0 && (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . Schema::table( 'passages' ) . " WHERE id = %d AND school_id = %d AND status = 'active'", $pid, $school_id ) ) !== $pid ) {
+                return [ 'success' => false, 'error' => 'passage_not_found' ];
+            }
+            $update['passage_id'] = $pid ?: null;
+            if ( $pid === 0 ) { $update['passage_position'] = 0; }
+        }
+        // Which WAEC section a question belongs to can be corrected for as long as the set is still the teacher's
+        // to edit (draft or returned): once it is submitted and approved the whole set locks, this included.
+        // Only a section that really exists for THIS set may be chosen, so a forged value cannot be stored.
+        if ( array_key_exists( 'section', $data ) ) {
+            if ( empty( $set['waec_mode'] ) ) {
+                return [ 'success' => false, 'error' => 'section_not_allowed' ];
+            }
+
+            $wanted = sanitize_text_field( (string) $data['section'] );
+            $valid  = array_column(
+                \EduCBTPro\Services\WaecBlueprintService::sections_for( $school_id, (string) ( $set['delivery_mode'] ?? 'cbt' ), (string) ( $set['exam_type'] ?? 'objective' ) ),
+                'key'
+            );
+
+            if ( ! in_array( $wanted, $valid, true ) ) {
+                return [ 'success' => false, 'error' => 'invalid_section' ];
+            }
+
+            $update['section'] = $wanted;
         }
         if ( isset( $data['image_reference'] ) ) {
             $update['image_reference'] = esc_url_raw( (string) $data['image_reference'] );
@@ -525,9 +580,13 @@ class QuestionSetService {
             $update['section_label'] = sanitize_text_field( (string) $data['section_label'] );
         }
 
-        if ( ! empty( $update ) ) {
-            $wpdb->update( $questions, $update, [ 'id' => $question_id, 'school_id' => $school_id ], null, [ '%d', '%d' ] );
-        }
+        // The question row is written only once the answer options are known to be acceptable (below), so an edit
+        // that is refused for its options does not leave the other fields half-saved.
+        $write_row = static function () use ( $wpdb, $questions, &$update, $question_id, $school_id ): void {
+            if ( ! empty( $update ) ) {
+                $wpdb->update( $questions, $update, [ 'id' => $question_id, 'school_id' => $school_id ], null, [ '%d', '%d' ] );
+            }
+        };
 
         // Update options if provided (objective).
         if ( $set['exam_type'] === 'objective' && isset( $data['options'] ) ) {
@@ -574,6 +633,9 @@ class QuestionSetService {
                 return [ 'success' => false, 'error' => 'no_correct_answer' ];
             }
 
+            $write_row();
+            $write_row = static function (): void {};
+
             $wpdb->delete( $options, [ 'question_id' => $question_id ], [ '%d' ] );
 
             $sort = 0;
@@ -594,6 +656,9 @@ class QuestionSetService {
                 $sort++;
             }
         }
+
+        $write_row();
+        $write_row = static function (): void {};
 
         // Update sub-items if provided (theory).
         if ( $set['exam_type'] === 'theory' && isset( $data['sub_items'] ) ) {
@@ -1626,7 +1691,7 @@ class QuestionSetService {
             $where .= $wpdb->prepare( " AND (class_level = %s OR class_level = '')", $class_level );
         }
 
-        $sql = "SELECT id, title, passage_type, body, image, class_level, subject_id FROM {$table} WHERE {$where} ORDER BY id DESC LIMIT 100";
+        $sql = "SELECT id, title, passage_type, instructions, body, image, class_level, subject_id FROM {$table} WHERE {$where} ORDER BY id DESC LIMIT 100";
 
         return (array) $wpdb->get_results( $sql, ARRAY_A );
     }
@@ -1647,6 +1712,7 @@ class QuestionSetService {
         $image        = esc_url_raw( (string) ( $data['image'] ?? '' ) );
         $subject_id   = absint( $data['subject_id'] ?? 0 ) ?: null;
         $class_level  = sanitize_text_field( (string) ( $data['class_level'] ?? '' ) );
+        $instructions = trim( wp_kses_post( (string) ( $data['instructions'] ?? '' ) ) );
 
         if ( $title === '' ) {
             return [ 'success' => false, 'error' => 'title_required' ];
@@ -1664,12 +1730,13 @@ class QuestionSetService {
                 'class_level'     => $class_level,
                 'title'           => $title,
                 'passage_type'    => $passage_type,
+                'instructions'    => $instructions !== '' ? $instructions : null,
                 'body'            => $body ?: null,
                 'image'           => $image,
                 'author_staff_id' => $staff_id ?: null,
                 'status'          => 'active',
             ],
-            [ '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%d', '%s' ]
+            [ '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s' ]
         );
 
         $id = absint( $wpdb->insert_id );
@@ -1702,6 +1769,73 @@ class QuestionSetService {
     /**
      * Delete a passage (soft delete — sets status to 'archived').
      */
+    /**
+     * Link a group of questions in a set to ONE passage, in the order given (the order students read them).
+     *
+     * This is how a comprehension passage serves several questions: the teacher reviews the set, ticks the
+     * questions that belong to the passage, and they become one block. It applies the same guards as editing a
+     * question (the set must exist, be unlocked, and the teacher must be assigned to its subject and level), and
+     * two more that single-question editing never had: the passage must belong to THIS school, and every question
+     * must belong to THIS set. A passage id or question id from elsewhere is refused, never linked.
+     *
+     * Questions already linked to this passage but not in the new list are released, so ticking fewer questions
+     * removes the others rather than leaving them half-attached.
+     *
+     * @param array<int,int> $question_ids in reading order
+     * @return array{success:bool,linked?:int,error?:string}
+     */
+    public function link_questions_to_passage( int $school_id, int $set_id, int $passage_id, array $question_ids ): array {
+        global $wpdb;
+
+        $set = $this->get_set( $school_id, $set_id );
+        if ( ! $set ) {
+            return [ 'success' => false, 'error' => 'set_not_found' ];
+        }
+        if ( ! $this->is_editable( $set['status'] ) ) {
+            return [ 'success' => false, 'error' => 'set_locked' ];
+        }
+        if ( ! $this->verify_assignment( $school_id, $set['teacher_id'], $set['subject_id'], $set['level_id'], $set['department_id'] ) ) {
+            return [ 'success' => false, 'error' => 'not_assigned' ];
+        }
+
+        $passages  = Schema::table( 'passages' );
+        $questions = $wpdb->prefix . 'educbt_questions';
+        $ids       = array_values( array_unique( array_filter( array_map( 'absint', $question_ids ) ) ) );
+
+        if ( $passage_id > 0 ) {
+            $own = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$passages} WHERE id = %d AND school_id = %d AND status = 'active'", $passage_id, $school_id ) );
+            if ( $own !== $passage_id ) {
+                return [ 'success' => false, 'error' => 'passage_not_found' ];
+            }
+        }
+
+        if ( ! empty( $ids ) ) {
+            $in    = implode( ',', $ids );
+            $found = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$questions} WHERE school_id = %d AND question_set_id = %d AND parent_id IS NULL AND id IN ({$in})", $school_id, $set_id ) );
+            if ( $found !== count( $ids ) ) {
+                return [ 'success' => false, 'error' => 'question_not_in_set' ];
+            }
+        }
+
+        // Release anything this passage held in this set that is no longer ticked.
+        if ( $passage_id > 0 ) {
+            $keep = empty( $ids ) ? '0' : implode( ',', $ids );
+            $wpdb->query( $wpdb->prepare( "UPDATE {$questions} SET passage_id = NULL, passage_position = 0 WHERE school_id = %d AND question_set_id = %d AND passage_id = %d AND id NOT IN ({$keep})", $school_id, $set_id, $passage_id ) );
+        }
+
+        $pos = 0;
+        foreach ( $ids as $qid ) {
+            $wpdb->update(
+                $questions,
+                $passage_id > 0 ? [ 'passage_id' => $passage_id, 'passage_position' => $pos ] : [ 'passage_id' => null, 'passage_position' => 0 ],
+                [ 'id' => $qid, 'school_id' => $school_id, 'question_set_id' => $set_id ]
+            );
+            $pos++;
+        }
+
+        return [ 'success' => true, 'linked' => $passage_id > 0 ? count( $ids ) : 0 ];
+    }
+
     public function delete_passage( int $school_id, int $passage_id ): bool {
         global $wpdb;
 

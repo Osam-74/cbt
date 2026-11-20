@@ -108,7 +108,10 @@ class ExamPaperService {
         $errors   = [];
         $warnings = [];
 
-        $is_practice = ! empty( $data['is_practice'] );
+        // A WAEC practice paper is always a practice paper: students sit it in the window the office opens, it needs
+        // no access code, and it stays out of official results and the exam timetable.
+        $waec_paper  = ! empty( $data['waec_mode'] );
+        $is_practice = $waec_paper || ! empty( $data['is_practice'] );
         $series_id  = absint( $data['series_id'] ?? 0 );
         $subject_id = absint( $data['subject_id'] ?? 0 );
         $class_id   = absint( $data['class_id'] ?? 0 );
@@ -168,7 +171,7 @@ class ExamPaperService {
         // Written papers don't draw from the question bank — the questions are on
         // the printed paper. Skip the availability check entirely.
         if ( $delivery_mode !== 'written' ) {
-            $available = ( new QuestionApprovalService() )->approved_count( $school_id, $subject_id );
+            $available = ( new QuestionApprovalService() )->approved_count( $school_id, $subject_id, $waec_paper );
 
             if ( $available < $question_count ) {
                 return [
@@ -181,7 +184,9 @@ class ExamPaperService {
         // A clash is only a clash for the SAME class. SS3 and JSS2 sitting at the
         // same time is normal — different candidates, different halls — so cross-class
         // concurrency is deliberately permitted.
-        $clash = $this->find_clash( $school_id, $class_id, $scheduled, $duration );
+        // A WAEC practice sitting is not an official sitting: it has no invigilator and no place on the exam
+        // timetable, so it neither blocks nor is blocked by the class's examinations.
+        $clash = $waec_paper ? null : $this->find_clash( $school_id, $class_id, $scheduled, $duration );
 
         if ( $clash !== null ) {
             return [
@@ -258,11 +263,12 @@ class ExamPaperService {
                 'allow_review'         => ! empty( $data['allow_review'] ) ? 1 : 0,
                 'venue'                => sanitize_text_field( (string) ( $data['venue'] ?? '' ) ),
                 'is_practice'          => $is_practice ? 1 : 0,
+                'waec_mode'            => $waec_paper ? 1 : 0,
                 'delivery_mode'        => $delivery_mode,
                 'status'               => 'draft',
                 'created_by_staff'     => absint( $data['created_by_staff'] ?? 0 ) ?: null,
             ],
-            [ '%d', '%d', '%d', '%d', '%d', '%d', '%s', '%s', '%d', '%d', '%f', '%d', '%d', '%s', '%d', '%d', '%s', '%d', '%s', '%s', '%d' ]
+            [ '%d', '%d', '%d', '%d', '%d', '%d', '%s', '%s', '%d', '%d', '%f', '%d', '%d', '%s', '%d', '%d', '%s', '%d', '%d', '%s', '%s', '%d' ]
         );
 
         $paper_id = absint( $wpdb->insert_id );
@@ -324,7 +330,7 @@ class ExamPaperService {
             $wpdb->prepare(
                 "SELECT id, subject_id, scheduled_at, duration_seconds FROM {$table}
                  WHERE school_id = %d AND class_id = %d AND id <> %d
-                   AND status <> 'cancelled'
+                   AND status <> 'cancelled' AND waec_mode = 0
                    AND scheduled_at < DATE_ADD(%s, INTERVAL %d SECOND)
                    AND DATE_ADD(scheduled_at, INTERVAL duration_seconds SECOND) > %s
                  LIMIT 1",
@@ -455,6 +461,15 @@ class ExamPaperService {
         $questions = $wpdb->prefix . 'educbt_questions';
         $opts      = Schema::table( 'question_options' );
 
+        // Which bank this paper draws from. A WAEC practice paper uses only WAEC question sets; every other paper
+        // uses only the school's own sets (and questions that belong to no set, as older rows do), so WAEC practice
+        // questions can never turn up in a normal examination.
+        $sets_table  = Schema::table( 'question_sets' );
+        $waec_paper  = ! empty( $paper['waec_mode'] );
+        $bank_filter = $waec_paper
+            ? " AND q.question_set_id IN (SELECT id FROM {$sets_table} WHERE school_id = " . (int) $school_id . ' AND waec_mode = 1)'
+            : " AND (q.question_set_id IS NULL OR q.question_set_id = 0 OR q.question_set_id NOT IN (SELECT id FROM {$sets_table} WHERE school_id = " . (int) $school_id . ' AND waec_mode = 1))';
+
         // ── Theory questions ──────────────────────────────────────
         // A subject's paper is objective AND theory together. Theory
         // questions have no options — they are theory answers marked
@@ -471,7 +486,7 @@ class ExamPaperService {
                  WHERE q.school_id = %d AND q.subject_id = %d
                    AND q.status = 'active' AND q.approval_status = 'approved'
                    AND q.question_type = 'theory'
-                   AND (q.parent_id IS NULL OR q.parent_id = 0)",
+                   AND (q.parent_id IS NULL OR q.parent_id = 0)" . $bank_filter,
                 $school_id,
                 $subject_id
             ),
@@ -504,14 +519,14 @@ class ExamPaperService {
         // A question that would mark everyone wrong must never reach a paper.
         $eligible = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT q.id, q.difficulty, q.marks
+                "SELECT q.id, q.difficulty, q.marks, q.passage_id
                  FROM {$questions} q
                  INNER JOIN (
                      SELECT question_id, COUNT(*) AS total, SUM(is_correct) AS correct
                      FROM {$opts} GROUP BY question_id
                  ) o ON o.question_id = q.id
                  WHERE q.school_id = %d AND q.subject_id = %d AND q.status = 'active' AND q.approval_status = 'approved'
-                   AND o.total >= 2 AND o.correct >= 1",
+                   AND o.total >= 2 AND o.correct >= 1" . $bank_filter,
                 $school_id,
                 $subject_id
             ),
@@ -621,7 +636,77 @@ class ExamPaperService {
             'pool'      => $pool_count,
             'objective' => count( $pool_objective ),
             'theory'    => count( $theory_eligible ),
+            // Passages that will reach students with fewer questions than the teacher wrote, and why. Empty when none.
+            'warnings'  => $this->passage_warnings( $school_id, $subject_id, $pool_objective, $per_student_objective ),
         ];
+    }
+
+    /**
+     * Passages that will not reach the paper whole.
+     *
+     * Two things quietly leave a passage short. A question of the passage that is pending approval, inactive, or has no
+     * correct option marked is left out of the pool one question at a time, so the passage arrives with fewer questions
+     * than the teacher wrote. And when a student's share of the pool is smaller than the pool, whole passages are drawn
+     * as units, so a paper that cannot be filled exactly without cutting a passage comes up a few questions short. Both
+     * are reported here so the teacher sees them when the paper is built, not when a student asks why Question 3 is
+     * missing.
+     *
+     * @param array<int,array<string,mixed>> $pool_objective The objective questions that went into the pool.
+     * @return array<int,array<string,mixed>> One entry per problem: type, passage_id, title and counts.
+     */
+    public function passage_warnings( int $school_id, int $subject_id, array $pool_objective, int $per_student ): array {
+        global $wpdb;
+
+        $questions = $wpdb->prefix . 'educbt_questions';
+        $passages  = Schema::table( 'passages' );
+        $warnings  = [];
+
+        $in_pool = [];
+        foreach ( $pool_objective as $q ) {
+            $pid = absint( $q['passage_id'] ?? 0 );
+            if ( $pid > 0 ) { $in_pool[ $pid ] = ( $in_pool[ $pid ] ?? 0 ) + 1; }
+        }
+        if ( empty( $in_pool ) ) {
+            return [];
+        }
+
+        // How many questions each of these passages has in total (active, any approval state).
+        $ids   = array_map( 'absint', array_keys( $in_pool ) );
+        $marks = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+        $rows  = (array) $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT q.passage_id, COUNT(*) AS total, MAX(p.title) AS title
+                 FROM {$questions} q LEFT JOIN {$passages} p ON p.id = q.passage_id
+                 WHERE q.school_id = %d AND q.status = 'active' AND q.question_type <> 'theory' AND q.passage_id IN ({$marks})
+                 GROUP BY q.passage_id",
+                array_merge( [ $school_id ], $ids )
+            ),
+            ARRAY_A
+        );
+        foreach ( $rows as $r ) {
+            $pid = absint( $r['passage_id'] );
+            $got = (int) ( $in_pool[ $pid ] ?? 0 );
+            $all = (int) $r['total'];
+            if ( $got < $all ) {
+                $warnings[] = [
+                    'type'       => 'passage_incomplete',
+                    'passage_id' => $pid,
+                    'title'      => (string) $r['title'],
+                    'in_paper'   => $got,
+                    'written'    => $all,
+                ];
+            }
+        }
+
+        // Can a student's paper be filled exactly without cutting a passage? (Computed from the pool, not from a random draw.)
+        if ( $per_student > 0 && count( $pool_objective ) > $per_student ) {
+            $short = ( new PassageService() )->best_shortfall( $pool_objective, $per_student );
+            if ( $short > 0 ) {
+                $warnings[] = [ 'type' => 'paper_short', 'short_by' => $short, 'per_student' => $per_student ];
+            }
+        }
+
+        return $warnings;
     }
 
     /**

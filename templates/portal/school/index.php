@@ -684,6 +684,7 @@ $educbt_body = static function () use ( $counts, $session, $term, $pipeline, $ac
                 // Add a cache-buster so the browser never serves a stale cached page.
                 if (url.indexOf('?') === -1) { url += '?_t=' + Date.now(); }
                 else { url += '&_t=' + Date.now(); }
+                fetch(url, { credentials: 'same-origin' })
                     .then(function(r){ return r.text(); })
                     .then(function(html){
                         var doc = new DOMParser().parseFromString(html, 'text/html');

@@ -77,7 +77,7 @@ if ( ! empty( $subjects ) ) {
         //                 classes in the Science department
         $rows = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT DISTINCT s.id AS subject_id, l.id AS level_id, l.name AS level_name,
+                "SELECT DISTINCT s.id AS subject_id, l.id AS level_id, l.name AS level_name, l.stage AS level_stage, l.code AS level_code,
                         l.level_order, COALESCE(c.department_id,0) AS department_id,
                         COALESCE(d.name,'') AS department_name
                  FROM {$subjects_table} s
@@ -97,7 +97,7 @@ if ( ! empty( $subjects ) ) {
     } else {
         $rows = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT DISTINCT a.subject_id, l.id AS level_id, l.name AS level_name,
+                "SELECT DISTINCT a.subject_id, l.id AS level_id, l.name AS level_name, l.stage AS level_stage, l.code AS level_code,
                         l.level_order, COALESCE(c.department_id,0) AS department_id,
                         COALESCE(d.name,'') AS department_name
                  FROM {$assign} a
@@ -131,6 +131,9 @@ if ( ! empty( $subjects ) ) {
         return [
             'id'   => (int) $r['level_id'] . ':0',
             'name' => (string) $r['level_name'],
+            // What the level IS, so the WAEC tick does not depend on how the school chose to spell its name.
+            'stage' => (string) ( $r['level_stage'] ?? '' ),
+            'code'  => (string) ( $r['level_code'] ?? '' ),
         ];
     };
 
@@ -789,6 +792,8 @@ window.EduCBTQS = {
                 const opt = document.createElement('option');
                 opt.value = c.id;
                 opt.textContent = c.name;
+                opt.setAttribute('data-stage', c.stage || '');
+                opt.setAttribute('data-code', c.code || '');
                 classSel.appendChild(opt);
             });
         }
@@ -983,7 +988,17 @@ window.EduCBTQS = {
 
         // Senior classes are SS1-SS3 / SSS1-SSS3. Junior levels must not match, so
         // test for the senior prefix rather than merely for the letter S.
-        var isSenior = /\bss?s?\s*[123]\b/.test(level) || level.indexOf('senior') !== -1;
+        // The level's own stage ("senior") decides it. The name is only a fallback for a level that has no stage
+        // recorded, and it now accepts the usual spellings (SS1, SS 1, SSS2, S.S.3, SS-1, Senior Secondary 2).
+        var stage = (clsOpt.getAttribute('data-stage') || '').toLowerCase();
+        var code  = (clsOpt.getAttribute('data-code') || '').toLowerCase();
+        var isSenior;
+        if (stage !== '') {
+            isSenior = stage === 'senior';
+        } else {
+            var probe = (level + ' ' + code).replace(/[.\-_\/]/g, ' ');
+            isSenior = /(^|[^a-z])s\s?s\s?s?\s?[123]($|[^0-9])/.test(probe) || probe.indexOf('senior') !== -1;
+        }
 
         return isEnglish && isSenior;
     }
@@ -1096,6 +1111,7 @@ window.EduCBTQS = {
     // ---- Load / create set ----
 
     function loadSet() {
+        passageMode = { on: false, id: 0 };   // a different set starts without a passage chosen
         pendingPassageId = 0;
         pendingInstruction = '';
         const sid = parseInt(subjectSel.value);
@@ -1632,6 +1648,16 @@ window.EduCBTQS = {
         html += '<span style="color:var(--edu-muted)">Paper 2: 100 marks (50%)</span>';
         html += '<span style="color:var(--edu-muted)">Paper 3: 30 marks (10%)</span>';
         html += '</div>';
+
+        // Questions saved by an older version lost the name of their section and show "0". They are still here and
+        // still usable; they just have to be told where they belong, which the Edit button now allows.
+        var unplaced = (currentQuestions || []).filter(function(q) { return String(q.section || '') === '0'; }).length;
+        if (unplaced > 0) {
+            html += '<div style="background:#fffbeb;border:1px solid #fcd34d;border-top:0;padding:9px 14px;font-size:.82rem;color:#92400e">' +
+                '<strong>' + unplaced + ' question' + (unplaced === 1 ? '' : 's') + ' need' + (unplaced === 1 ? 's' : '') + ' a section.</strong> ' +
+                'They were saved before section names were kept, so they are not counted below. Press <em>Edit</em> on each one and choose its section.' +
+                '</div>';
+        }
 
         html += '<div style="border:1px solid var(--edu-line);border-top:0;border-radius:0 0 10px 10px;padding:10px 14px;margin-bottom:14px">';
 
@@ -2239,28 +2265,33 @@ window.EduCBTQS = {
 
         // Instructions come FIRST, because that is the order the student reads them
         // in and the order the author thinks in: set the task, then write the item.
-        html += '<div><label class="educbt-muted" style="font-size:.8rem">Instructions (optional, shown to students)</label>';
+        html += '<div id="qe-inst-wrap"><label class="educbt-muted" style="font-size:.8rem">Instructions (optional, shown to students)</label>';
         // Prefilled with WAEC's own wording for the section. The teacher can change
         // it, but the default is the rubric candidates actually meet in the exam.
         html += '<textarea id="qe-instructions" class="educbt-input" rows="1" style="width:100%;margin-top:3px" placeholder="e.g. Choose the option that best completes the sentence…">'
              +  (wconf && wconf.instruction ? esc(wconf.instruction) : '') + '</textarea></div>';
 
-        // Comprehension passage selector — English Language only (all class levels).
-        // For other subjects, the passage/stimulus dropdown must not appear.
-        if (isEnglishSubject() && API.passages && API.passages.length) {
-            html += '<div style="margin-top:8px;margin-bottom:8px;padding:10px;background:var(--edu-muted-bg,#f8fafc);border-radius:6px;border:1px solid var(--edu-line,#e2e8f0)">';
-            html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">';
-            html += '<label class="educbt-muted" style="font-size:.8rem;font-weight:600">Comprehension Passage (Optional)</label>';
-            html += '<button type="button" id="qe-new-passage" class="educbt-btn" style="font-size:.78rem;padding:3px 8px">+ Comprehension Passage</button>';
+        // Comprehension passage — English Language, ordinary question sets only (WAEC keeps its own handling).
+        // Ticking the box reveals the passage's instruction, then the passage; every question saved afterwards is
+        // attached to that passage until the box is unticked, so one passage and its questions are written in one go.
+        if (isEnglishSubject() && !currentWaecMode) {
+            html += '<div style="padding:10px 12px;background:var(--edu-muted-bg,#f8fafc);border-radius:6px;border:1px solid var(--edu-line,#e2e8f0)">';
+            html += '<label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer"><input type="checkbox" id="qe-is-passage"> Comprehension passage</label>';
+            html += '<div id="qe-passage-box" style="display:none;margin-top:10px">';
+            html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">';
+            html += '<select id="qe-passage" class="educbt-input" style="flex:1"><option value="0">New passage</option></select>';
+            html += '<button type="button" id="qe-new-passage" class="educbt-btn" title="Write a new passage" style="font-size:1rem;line-height:1;padding:6px 12px">+</button>';
             html += '</div>';
-            html += '<div style="display:flex;gap:6px">';
-            html += '<select id="qe-passage" class="educbt-input" style="flex:1"><option value="0">No passage selected (Standalone question)</option></select>';
+            html += '<div id="qe-passage-fields">';
+            html += '<label class="educbt-muted" style="font-size:.8rem">Instruction</label>';
+            html += '<textarea id="qe-pass-instructions" class="educbt-input" rows="2" style="width:100%;margin:3px 0 10px" placeholder="e.g. Read the passage below and answer questions 1 to 5."></textarea>';
+            html += '<label class="educbt-muted" style="font-size:.8rem">Passage</label>';
+            html += '<input type="text" id="qe-pass-title" class="educbt-input" style="width:100%;margin:3px 0 6px" placeholder="Title">';
+            html += '<textarea id="qe-pass-body" class="educbt-input" rows="8" style="width:100%" placeholder="Write or paste the passage here"></textarea>';
             html += '</div>';
-            html += '<p class="educbt-muted" style="font-size:.75rem;margin:4px 0 0">Attach or create a passage to group 5-7 questions under a comprehension passage.</p>';
-            html += '</div>';
+            html += '<div id="qe-passage-chosen" style="display:none"></div>';
+            html += '</div></div>';
         }
-
-
 
         html += '<div><label class="educbt-muted" style="font-size:.8rem">'
              +  (wconf && wconf.numbered ? 'Gap number and cue' : 'Question Text') + '</label>';
@@ -2388,11 +2419,23 @@ window.EduCBTQS = {
             });
         }
 
-        // New passage button
+        // New passage button: the "+" simply clears the choice so the instruction and passage boxes are
+        // empty and ready to write in; nothing is saved until the question itself is.
         var newPassBtn = el('qe-new-passage');
         if (newPassBtn) {
-            newPassBtn.addEventListener('click', function() { showPassageModal(); });
+            newPassBtn.addEventListener('click', function() {
+                var sel = el('qe-passage'); if (sel) { sel.value = '0'; }
+                var tick = el('qe-is-passage'); if (tick && !tick.checked) { tick.checked = true; }
+                syncPassageBox();
+                var t = el('qe-pass-title'); if (t) { t.focus(); }
+            });
         }
+        restorePassageMode();
+        var passTick = el('qe-is-passage');
+        if (passTick) { passTick.addEventListener('change', syncPassageBox); }
+        var passPick = el('qe-passage');
+        if (passPick && passTick) { passPick.addEventListener('change', syncPassageBox); }
+        syncPassageBox();
 
         if (!isTheory) {
             // Initialize 4 options A-D
@@ -2549,13 +2592,35 @@ window.EduCBTQS = {
         var imgUrl = el('qe-img-url');
         if (imgUrl && imgUrl.value) { data.stem_image_id = imgUrl.value; }
 
-        // Passage ID
+        // Passage ID. Only when "Comprehension passage" is ticked: with it unticked the dropdown may still hold the
+        // last passage, and an ordinary question must not be attached to it.
         var passSel = el('qe-passage');
-        if (passSel && parseInt(passSel.value) > 0) { data.passage_id = parseInt(passSel.value); }
+        var passageTicked = !el('qe-is-passage') || el('qe-is-passage').checked;
+        if (passageTicked && passSel && parseInt(passSel.value) > 0) { data.passage_id = parseInt(passSel.value); }
+        // WAEC comprehension and summary: the passage was saved by the Paper 2 composer and this form was opened for its
+        // questions. The passage dropdown is not drawn in WAEC mode, so without this the questions were saved with no
+        // passage and a candidate would meet the questions with nothing to read.
+        if (!data.passage_id && currentWaecMode && currentWaecSection && pendingPassageId > 0) { data.passage_id = pendingPassageId; }
 
-        // Instructions
+        // Instructions (a question that belongs to a passage takes the passage's instruction instead)
         var instField = el('qe-instructions');
-        if (instField && instField.value.trim()) { data.instructions = instField.value.trim(); }
+        var passTickOn = !!(el('qe-is-passage') && el('qe-is-passage').checked);
+        if (!passTickOn && instField && instField.value.trim()) { data.instructions = instField.value.trim(); }
+
+        // A passage being written now: it needs its text before the question can be saved against it.
+        var newPassage = null;
+        if (passTickOn && !(parseInt((el('qe-passage') || {}).value) > 0)) {
+            var pTitle = (el('qe-pass-title').value || '').trim();
+            var pBody  = (el('qe-pass-body').value || '').trim();
+            if (!pBody) { alert('Write the passage first, or untick "Comprehension passage" for an ordinary question.'); el('qe-pass-body').focus(); return; }
+            newPassage = {
+                title: pTitle || 'Comprehension passage',
+                instructions: (el('qe-pass-instructions').value || '').trim(),
+                body: pBody,
+                passage_type: 'comprehension',
+                subject_id: parseInt(subjectSel.value) || 0
+            };
+        }
 
         if (currentExamType === 'objective') {
             // Correctness is read from each option ROW, not from a position in a
@@ -2603,13 +2668,31 @@ window.EduCBTQS = {
 
         ensureSet(function(set) {
             showSaving();
-            apiCall('POST', 'question-sets/' + set.id + '/questions', data)
+            // The passage is saved once, with its instruction, the first time a question is saved against it. The
+            // next questions simply choose it, so it is never written twice.
+            var passageReady = newPassage
+                ? apiCall('POST', 'passages', newPassage).then(function(pr) {
+                    if (!pr || !pr.success) { throw new Error((pr && (pr.error || pr.message)) || 'Could not save the passage.'); }
+                    var made = { id: pr.id, title: newPassage.title, passage_type: 'comprehension', instructions: newPassage.instructions, body: newPassage.body, subject_id: newPassage.subject_id };
+                    if (!API.passages) API.passages = [];
+                    API.passages.unshift(made);
+                    var sel = el('qe-passage');
+                    if (sel) {
+                        var o = document.createElement('option'); o.value = pr.id; o.textContent = made.title; sel.appendChild(o); sel.value = String(pr.id);
+                    }
+                    data.passage_id = pr.id;
+                    passageMode = { on: true, id: parseInt(pr.id) };
+                    return pr.id;
+                })
+                : Promise.resolve(data.passage_id || 0);
+            passageReady.then(function() { return apiCall('POST', 'question-sets/' + set.id + '/questions', data); })
                 .then(function(r) {
                     if (r.success) {
                         unsavedInput = false;
                         refreshQuestions();
                         if (!keepOptions) {
                             clearForm();
+                            syncPassageBox();
                             el('qe-stem').focus();
                         }
                         showSaved('Question saved');
@@ -2618,7 +2701,10 @@ window.EduCBTQS = {
                         alert('Could not save: ' + (r.error || 'unknown error'));
                     }
                 })
-                .catch(function() { showSaveError(); });
+                .catch(function(err) {
+                    showSaveError();
+                    if (err && err.message) { alert(err.message); }
+                });
         });
     }
 
@@ -2643,9 +2729,12 @@ window.EduCBTQS = {
         if (imgRemove) imgRemove.style.display = 'none';
         if (imgBtn) imgBtn.textContent = '📷 Pick Image';
 
-        // Reset passage selector
+        // The passage stays chosen between questions: a passage has five to seven questions, and making the teacher
+        // pick it again after every save was the old behaviour. Unticking "Comprehension passage" is how to leave it.
+        // (Outside the comprehension tick, the selector is reset as before.)
         var passSel = el('qe-passage');
-        if (passSel) passSel.value = '0';
+        var passTick = el('qe-is-passage');
+        if (passSel && !(passTick && passTick.checked)) passSel.value = '0';
 
         // Reset instructions
         var inst = el('qe-instructions');
@@ -2815,11 +2904,11 @@ window.EduCBTQS = {
         const isTheory = currentExamType === 'theory';
         const cols = isTheory
             ? 'question, marks, marking_guide, sub_questions'
-            : 'question, option_a, option_b, option_c, option_d, correct_option, marks, passage_ref, explanation';
+            : 'question, option_a, option_b, option_c, option_d, correct_option, marks, passage_ref, passage_title, passage_instructions, passage_text';
 
         const example = isTheory
             ? 'question,marks,marking_guide,sub_questions\n"Explain photosynthesis",10,"Light energy → chemical energy...","a. Light reaction|b. Dark reaction"\n"Define gravity",5,"Force of attraction between masses...",""'
-            : 'question,option_a,option_b,option_c,option_d,correct_option,marks,passage_ref,explanation\n"What is 2+2?","1","2","3","4","D","2","",""\n"Capital of Nigeria?","Lagos","Abuja","Kano","PH","B","1","",""';
+            : 'question,option_a,option_b,option_c,option_d,correct_option,marks,passage_ref,passage_title,passage_instructions,passage_text\n"What is 2+2?","1","2","3","4","D","2","","","",""\n"Capital of Nigeria?","Lagos","Abuja","Kano","PH","B","1","","","",""\n,,,,,,,"P1","The River Village","Read the passage and answer questions 3 and 4.","Long ago a small village stood beside a wide river."\n"What is the main idea?","Rivers","Villages","Protection","Markets","C","1","P1","","",""\n"Who lived in the village?","Fishers","Kings","Pilots","Monks","A","1","P1","","",""';
 
         container.innerHTML =
             '<h3 style="margin:0 0 8px;font-size:1rem">CSV / Excel Import — ' + (isTheory ? 'Theory' : 'Objective') + '</h3>' +
@@ -2828,6 +2917,7 @@ window.EduCBTQS = {
             '</div>' +
             '<input type="file" id="qs-csv-file" accept=".csv,.xlsx,.xls" class="educbt-input" style="margin-bottom:8px">' +
             '<div style="font-size:.8rem;color:var(--edu-muted);margin-bottom:8px">Columns: <code>' + esc(cols) + '</code></div>' +
+            (isTheory ? '' : '<div style="font-size:.8rem;color:var(--edu-muted);margin-bottom:8px">For a comprehension passage: give the passage its own row (leave <code>question</code> empty) with a <code>passage_ref</code> such as P1, then put the same <code>passage_ref</code> on each question that uses it. The template shows one.</div>') +
             '<div id="qs-staging" style="margin-top:12px"></div>';
 
         el('qs-download-template').addEventListener('click', function() {
@@ -2852,15 +2942,33 @@ window.EduCBTQS = {
     }
 
     function parseCSV(text, isTheory) {
-        const lines = text.split('\n').filter(l => l.trim());
+        // Read the whole file as CSV, not line by line: a passage has paragraph breaks inside a quoted cell, and a
+        // line split would cut it in half. A quote doubled ("") inside a quoted cell is one literal quote.
+        const lines = parseCSVRecords(text);
         if (lines.length < 2) return [];
-        const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+        const headers = lines[0].map(h => h.trim().toLowerCase());
         const results = [];
+        // Passages defined in the file: a row with a passage_ref and passage_text but no question text. Rows that
+        // use the same passage_ref share that one passage. Kept on the result list so the commit step can create
+        // each passage once, before the questions that point at it.
+        const passageDefs = {};
+        results.passageDefs = passageDefs;
 
         for (let i = 1; i < lines.length; i++) {
-            const cols = parseCSVLine(lines[i]);
+            const cols = lines[i];
             const row = {};
             headers.forEach(function(h, j) { row[h] = (cols[j] || '').trim(); });
+
+            const refKey = (row.passage_ref || '').toLowerCase();
+            if (!isTheory && refKey && !row.question && row.passage_text) {
+                passageDefs[refKey] = {
+                    ref: row.passage_ref,
+                    title: row.passage_title || 'Comprehension passage',
+                    instructions: row.passage_instructions || '',
+                    body: row.passage_text
+                };
+                continue;   // a passage row is not a question
+            }
 
             if (isTheory) {
                 const q = { stem: row.question || '', marks: parseFloat(row.marks) || 0, marking_guide: row.marking_guide || '', sub_questions: [], status: 'valid', errors: [] };
@@ -2911,6 +3019,7 @@ window.EduCBTQS = {
                     options: options,
                     correct: correct,
                     marks: parseFloat(row.marks) || 0,
+                    passage_ref: row.passage_ref || '',
                     status: 'valid',
                     errors: []
                 };
@@ -2924,7 +3033,50 @@ window.EduCBTQS = {
                 results.push(q);
             }
         }
+
+        // Every passage_ref must lead to a passage: one written in this file, or one the school already has with
+        // that exact title. Otherwise the question would silently import with no passage, which is the failure the
+        // teacher can least afford to miss, so it is stopped here, before anything is saved.
+        results.forEach(function(q) {
+            if (!q.passage_ref) return;
+            const key = q.passage_ref.toLowerCase();
+            if (passageDefs[key]) { q.passage_def = passageDefs[key]; return; }
+            const existing = (API.passages || []).find(function(p) { return (p.title || '').toLowerCase() === key; });
+            if (existing) { q.passage_existing_id = parseInt(existing.id); return; }
+            q.status = 'error';
+            q.errors.push('passage_ref "' + q.passage_ref + '" has no passage: add a row with that passage_ref and the passage_text, or use the exact title of a passage already saved.');
+        });
         return results;
+    }
+
+    // Whole-file CSV reader: returns an array of rows, each an array of cells. Handles quoted cells that span lines,
+    // doubled quotes, \r\n and a leading byte-order mark (Excel adds one), and skips fully blank rows.
+    function parseCSVRecords(text) {
+        text = String(text || '').replace(/^\uFEFF/, '');
+        const rows = [];
+        let row = [], cur = '', inQuotes = false;
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (inQuotes) {
+                if (c === '"') {
+                    if (text[i + 1] === '"') { cur += '"'; i++; } else { inQuotes = false; }
+                } else { cur += c; }
+                continue;
+            }
+            if (c === '"') { inQuotes = true; continue; }
+            if (c === ',') { row.push(cur); cur = ''; continue; }
+            if (c === '\n' || c === '\r') {
+                if (c === '\r' && text[i + 1] === '\n') i++;
+                row.push(cur); cur = '';
+                if (row.some(function(x) { return String(x).trim() !== ''; })) rows.push(row);
+                row = [];
+                continue;
+            }
+            cur += c;
+        }
+        row.push(cur);
+        if (row.some(function(x) { return String(x).trim() !== ''; })) rows.push(row);
+        return rows;
     }
 
     function parseCSVLine(line) {
@@ -2955,7 +3107,8 @@ window.EduCBTQS = {
         const errors = rows.filter(r => r.status === 'error').length;
 
         let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
-        html += '<span style="font-size:.85rem">' + rows.length + ' rows read · ' + valid + ' valid · ' + warnings + ' warnings · ' + errors + ' errors</span>';
+        const passageCount = rows.passageDefs ? Object.keys(rows.passageDefs).length : 0;
+        html += '<span style="font-size:.85rem">' + rows.length + ' rows read · ' + valid + ' valid · ' + warnings + ' warnings · ' + errors + ' errors' + (passageCount ? ' · ' + passageCount + ' passage' + (passageCount === 1 ? '' : 's') : '') + '</span>';
         html += '<div style="display:flex;gap:6px"><button type="button" id="qs-commit-staging" class="educbt-btn educbt-btn--primary" style="font-size:.85rem">Add Valid Questions to Draft</button>';
         html += '<button type="button" id="qs-cancel-staging" class="educbt-btn" style="font-size:.85rem">Cancel</button></div>';
         html += '</div>';
@@ -2973,7 +3126,8 @@ window.EduCBTQS = {
             html += '<tr style="border-bottom:1px solid var(--edu-line)">';
             html += '<td style="padding:4px"><input type="checkbox" class="qs-staging-check" data-idx="' + i + '" ' + checked + ' ' + (r.status === 'error' ? 'disabled' : '') + '></td>';
             html += '<td style="padding:4px">' + icon + '</td>';
-            html += '<td style="padding:4px;max-width:300px;overflow:hidden;text-overflow:ellipsis">' + esc(r.stem || '(empty)') + '</td>';
+            html += '<td style="padding:4px;max-width:300px;overflow:hidden;text-overflow:ellipsis">' + esc(r.stem || '(empty)') +
+                (r.passage_ref ? ' <span style="font-size:.75rem;background:#eef6f0;color:#1a5c3a;border-radius:4px;padding:1px 6px;white-space:nowrap">Passage: ' + esc(r.passage_def ? r.passage_def.title : r.passage_ref) + '</span>' : '') + '</td>';
             if (currentExamType === 'objective') {
                 html += '<td style="padding:4px">' + (r.options ? r.options.length : 0) + '</td>';
                 html += '<td style="padding:4px">' + (r.correct >= 0 ? String.fromCharCode(65 + r.correct) : '?') + '</td>';
@@ -3008,6 +3162,10 @@ window.EduCBTQS = {
                 const r = rows[idx];
                 if (r && r.status !== 'error') {
                     const q = { stem: r.stem, marks: r.marks, source_method: currentMethod === 'csv' ? 'import' : 'paste' };
+                    if (currentExamType === 'objective') {
+                        if (r.passage_def) { q._passageKey = (r.passage_ref || '').toLowerCase(); q._passageDef = r.passage_def; }
+                        else if (r.passage_existing_id) { q.passage_id = r.passage_existing_id; }
+                    }
                     if (currentExamType === 'objective' && r.options) {
                         q.options = r.options.map(function(o, i) { return { text: o.text, is_correct: i === r.correct }; });
                     }
@@ -3035,6 +3193,7 @@ window.EduCBTQS = {
                 let saved = 0;
                 let failed = 0;
                 let firstError = '';
+                const passageIds = {};   // passage_ref (lower case) -> promise of its saved id
                 showSaving();
 
                 function commitNext() {
@@ -3057,7 +3216,33 @@ window.EduCBTQS = {
                     const payload = toCommit[cursor];
                     cursor++;
 
-                    apiCall('POST', 'question-sets/' + set.id + '/questions', payload)
+                    // A passage from the file is saved once, the first time one of its questions is reached, and
+                    // every later question with the same ref reuses it. If it cannot be saved, its questions are
+                    // NOT saved without it: they are counted as failed with the reason, so none lands passage-less.
+                    let ready;
+                    if (payload._passageDef) {
+                        const key = payload._passageKey;
+                        if (passageIds[key] === undefined) {
+                            const d = payload._passageDef;
+                            passageIds[key] = apiCall('POST', 'passages', { title: d.title, instructions: d.instructions, body: d.body, passage_type: 'comprehension', subject_id: parseInt(subjectSel.value) || 0 })
+                                .then(function(pr) {
+                                    if (!pr || !pr.success) { throw new Error('passage "' + d.title + '" could not be saved'); }
+                                    if (!API.passages) API.passages = [];
+                                    API.passages.unshift({ id: pr.id, title: d.title, passage_type: 'comprehension', instructions: d.instructions, body: d.body, subject_id: parseInt(subjectSel.value) || 0 });
+                                    return parseInt(pr.id);
+                                });
+                        }
+                        ready = passageIds[key].then(function(id) { payload.passage_id = id; });
+                    } else {
+                        ready = Promise.resolve();
+                    }
+                    delete payload._passageDef;
+                    delete payload._passageKey;
+                    // File pasted and imported items under the WAEC section being worked on, exactly as a typed question is.
+                    // Without it they were saved with no section and the paper structure panel counted them as 0.
+                    if (currentWaecMode && currentWaecSection) { payload.section = currentWaecSection; }
+
+                    ready.then(function() { return apiCall('POST', 'question-sets/' + set.id + '/questions', payload); })
                         .then(function(r) {
                             if (r.success) {
                                 saved++;
@@ -3065,6 +3250,11 @@ window.EduCBTQS = {
                                 failed++;
                                 if (!firstError) firstError = r.error || 'unknown error';
                             }
+                            commitNext();
+                        })
+                        .catch(function(err) {
+                            failed++;
+                            if (!firstError) firstError = (err && err.message) || 'unknown error';
                             commitNext();
                         });
                 }
@@ -3078,6 +3268,143 @@ window.EduCBTQS = {
     }
 
     // ---- Region C: Live Preview ----
+
+    // Show or hide the passage boxes to match the tick and the chosen passage. With the tick off the form is the
+    // ordinary single-question form. With it on and "New passage" chosen, the instruction and passage boxes are open
+    // for writing. With an existing passage chosen, those boxes give way to a read-only summary of it: the passage is
+    // written once, however many questions use it.
+    // The entry form is rebuilt after every save (the question list refreshes and renderInput() runs again), so
+    // the tick and the chosen passage are remembered here and put back each time the form is built.
+    var passageMode = { on: false, id: 0 };
+    function restorePassageMode() {
+        var tick = el('qe-is-passage'); if (!tick) return;
+        tick.checked = passageMode.on;
+        var sel = el('qe-passage');
+        if (sel && passageMode.id > 0 && sel.querySelector('option[value="' + passageMode.id + '"]')) { sel.value = String(passageMode.id); }
+    }
+    function syncPassageBox() {
+        var tick = el('qe-is-passage'); if (!tick) return;
+        var on   = tick.checked;
+        var box  = el('qe-passage-box'); if (box) box.style.display = on ? 'block' : 'none';
+        var perQ = el('qe-inst-wrap');   if (perQ) perQ.style.display = on ? 'none' : 'block';
+        var sel  = el('qe-passage');
+        var pid  = sel ? (parseInt(sel.value) || 0) : 0;
+        passageMode = { on: on, id: on ? pid : 0 };
+        var fields = el('qe-passage-fields'), chosen = el('qe-passage-chosen');
+        if (fields) fields.style.display = (on && pid === 0) ? 'block' : 'none';
+        if (chosen) {
+            if (on && pid > 0) {
+                var pm = (API.passages || []).find(function(p) { return parseInt(p.id) === pid; });
+                chosen.style.display = 'block';
+                chosen.innerHTML = (pm && pm.instructions ? '<p style="margin:0 0 8px;font-weight:600">' + esc(pm.instructions) + '</p>' : '')
+                    + '<div style="max-height:160px;overflow:auto;padding:8px 10px;border:1px solid var(--edu-line,#e2e8f0);border-radius:6px;background:#fff;font-size:.85rem">'
+                    + '<strong>' + esc(pm ? pm.title : ('Passage #' + pid)) + '</strong><div>' + (pm && pm.body ? pm.body : '') + '</div></div>';
+            } else { chosen.style.display = 'none'; chosen.innerHTML = ''; }
+        }
+    }
+
+    // ---- Passages for English questions (ordinary question sets) ----
+    //
+    // A comprehension passage is written ONCE and shared by several questions. Linking is done here, on the list of
+    // questions already in the set, so it works the same whether they were typed, pasted or imported from a file:
+    // tick the questions that belong to the passage, choose (or add) the passage, and press Link. They then read
+    // as one block in the order they appear below. WAEC question sets have their own passage handling and are not
+    // touched by this: the panel never shows for them.
+    function passagePanelOn() {
+        return !!(currentSet && isEnglishSubject() && !currentWaecMode && !currentSet.waec_mode && isEditable());
+    }
+
+    function passageTitle(id) {
+        var pm = (API.passages || []).find(function(p) { return parseInt(p.id) === parseInt(id); });
+        return pm ? pm.title : ('Passage #' + id);
+    }
+
+    function passagePanelHtml() {
+        if (!passagePanelOn()) return '';
+        // Only worth showing when there is something to link: a question with no passage yet (typed without the
+        // passage tick, pasted, or imported). A set whose questions are all on passages, or a set with no questions
+        // that need one, shows nothing here.
+        var loose = currentQuestions.filter(function(q) { return !q.passage_id && q.question_type !== 'theory'; }).length;
+        var linked = currentQuestions.filter(function(q) { return !!q.passage_id; }).length;
+        if (!loose) return '';
+        var passages = (API.passages || []).filter(function(p) { return !p.subject_id || parseInt(p.subject_id) === (parseInt(subjectSel.value) || 0); });
+        var open = !!window.qsPassagePanelOpen;
+        var h = '<div id="qs-passage-panel" style="margin-bottom:10px">';
+        h += '<button type="button" class="educbt-btn" onclick="qsTogglePassagePanel()" style="font-size:.8rem">' + (open ? 'Hide passage linking' : 'Link questions to a passage') + '</button>';
+        if (open) {
+            h += '<div style="margin-top:8px;padding:10px;border:1px solid var(--edu-line);border-radius:8px;background:var(--edu-muted-bg,#f8fafc)">';
+            h += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">';
+            h += '<select id="qs-passage-pick" class="educbt-input" style="min-width:220px;flex:1"><option value="0">' + (passages.length ? 'Choose a passage…' : 'No passages yet. Add one →') + '</option>';
+            passages.forEach(function(p) { h += '<option value="' + p.id + '">' + esc(p.title) + '</option>'; });
+            h += '</select>';
+            h += '<button type="button" class="educbt-btn" onclick="qsAddPassage()" style="font-size:.8rem">+ Add passage</button>';
+            h += '<button type="button" class="educbt-btn educbt-btn--primary" onclick="qsLinkTicked(this)" style="font-size:.8rem">Link ticked questions</button>';
+            if (linked) h += '<button type="button" class="educbt-btn" onclick="qsUnlinkTicked(this)" style="font-size:.8rem">Remove link</button>';
+            h += '</div></div>';
+        }
+        h += '</div>';
+        return h;
+    }
+
+    window.qsPassagePanelOpen = false;
+    window.qsTogglePassagePanel = function() { window.qsPassagePanelOpen = !window.qsPassagePanelOpen; renderPreview(); };
+
+    function tickedQuestionIds() {
+        var ids = [];
+        document.querySelectorAll('.qs-passage-check:checked').forEach(function(c) { ids.push(parseInt(c.value)); });
+        // reading order = the order they appear in the set
+        var order = currentQuestions.map(function(q) { return parseInt(q.id); });
+        return ids.sort(function(a, b) { return order.indexOf(a) - order.indexOf(b); });
+    }
+
+    function afterPassageCreated(p) {
+        // keep the new passage selectable in the panel, and reselect it
+        renderPreview();
+        var pick = el('qs-passage-pick');
+        if (pick) pick.value = String(p.id);
+    }
+
+    window.qsAddPassage = function() { showPassageModal(); };
+
+    window.qsLinkTicked = function(btn) {
+        var pid = parseInt((el('qs-passage-pick') || {}).value) || 0;
+        var ids = tickedQuestionIds();
+        if (!pid) { alert('Choose a passage first, or press "+ Add passage".'); return; }
+        if (!ids.length) { alert('Tick at least one question to link to the passage.'); return; }
+        // Linking replaces what this passage holds in this set, so ticking fewer releases the rest. Questions that
+        // were already linked to this passage stay linked unless unticked, so include them.
+        var already = currentQuestions.filter(function(q) { return parseInt(q.passage_id) === pid && ids.indexOf(parseInt(q.id)) === -1; }).map(function(q) { return parseInt(q.id); });
+        var all = ids.concat(already);
+        var order = currentQuestions.map(function(q) { return parseInt(q.id); });
+        all.sort(function(a, b) { return order.indexOf(a) - order.indexOf(b); });
+        btn.disabled = true;
+        apiCall('POST', 'question-sets/' + currentSet.id + '/passage-link', { passage_id: pid, question_ids: all })
+            .then(function(r) {
+                btn.disabled = false;
+                if (r && r.success) { showSaved(ids.length + ' question' + (ids.length === 1 ? '' : 's') + ' linked to "' + passageTitle(pid) + '"'); loadSet(); }
+                else { alert((r && (r.error || r.message)) || 'Could not link the questions.'); }
+            })
+            .catch(function() { btn.disabled = false; alert('Could not link the questions.'); });
+    };
+
+    window.qsUnlinkTicked = function(btn) {
+        var ids = tickedQuestionIds();
+        if (!ids.length) { alert('Tick the questions to take off their passage.'); return; }
+        // group by the passage each is on, and re-link the rest of that passage without them
+        var byPassage = {};
+        currentQuestions.forEach(function(q) { if (q.passage_id) { (byPassage[q.passage_id] = byPassage[q.passage_id] || []).push(parseInt(q.id)); } });
+        var calls = [];
+        Object.keys(byPassage).forEach(function(pid) {
+            var touched = byPassage[pid].filter(function(id) { return ids.indexOf(id) !== -1; });
+            if (!touched.length) return;
+            var keep = byPassage[pid].filter(function(id) { return ids.indexOf(id) === -1; });
+            calls.push(apiCall('POST', 'question-sets/' + currentSet.id + '/passage-link', { passage_id: parseInt(pid), question_ids: keep }));
+        });
+        if (!calls.length) { alert('None of the ticked questions has a passage.'); return; }
+        btn.disabled = true;
+        Promise.all(calls).then(function() { btn.disabled = false; showSaved('Passage link removed'); loadSet(); })
+            .catch(function() { btn.disabled = false; alert('Could not remove the link.'); });
+    };
 
     function renderPreview() {
         const emptyState = el('qs-empty-state');
@@ -3101,7 +3428,8 @@ window.EduCBTQS = {
         list.style.display = 'block';
 
         const editable = isEditable();
-        let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+        let html = passagePanelHtml();
+        html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
         html += '<h3 style="margin:0;font-size:1rem">Questions in this set (' + currentQuestions.length + ')</h3>';
         html += '<div style="display:flex;gap:6px;align-items:center">';
         if (API.isReviewer && currentSet && (currentSet.status === 'submitted' || currentSet.status === 'under_review' || currentSet.status === 'returned')) {
@@ -3128,6 +3456,9 @@ window.EduCBTQS = {
             }
             html += '<div class="qs-card" data-qid="' + q.id + '" style="border:1px solid var(--edu-line);border-radius:8px;padding:12px;margin-bottom:8px' + (reviewerNote ? ';border-color:#f59e0b' : '') + '">';
             html += '<div style="display:flex;justify-content:space-between;align-items:flex-start">';
+            if (passagePanelOn() && window.qsPassagePanelOpen && !q.parent_id) {
+                html += '<input type="checkbox" class="qs-passage-check" value="' + q.id + '" title="Tick to link this question to a passage" style="margin-top:4px;margin-right:8px">';
+            }
             if (showReviewCheck) {
                 html += '<input type="checkbox" class="qs-review-check" value="' + q.id + '" style="margin-top:4px;margin-right:8px">';
             }
@@ -3399,6 +3730,23 @@ window.EduCBTQS = {
             html += '</select></div>';
         }
 
+        // Section (inline edit): a WAEC question can be moved to another section, or given one if an older version lost it,
+        // for as long as the set is still editable. Only sections that exist for this kind of set are offered.
+        if (currentWaecMode) {
+            var wantType = currentExamType === 'theory' ? 'theory' : 'objective';
+            var secChoices = waecSections().filter(function(sec) { return sec.type === wantType; });
+            var haveSec = String(q.section || '');
+            html += '<div style="margin-bottom:6px"><label class="educbt-muted" style="font-size:.76rem;display:block;margin-bottom:2px">WAEC section</label>' +
+                '<select class="educbt-input qs-edit-section" style="width:100%">';
+            if (!secChoices.some(function(sec) { return sec.key === haveSec; })) {
+                html += '<option value="" selected>Choose a section\u2026</option>';
+            }
+            secChoices.forEach(function(sec) {
+                html += '<option value="' + esc(sec.key) + '"' + (sec.key === haveSec ? ' selected' : '') + '>' + esc(sec.paper) + ' \u2014 ' + esc(sec.label) + '</option>';
+            });
+            html += '</select></div>';
+        }
+
         // Instructions (inline edit)
         html += '<textarea class="educbt-input qs-edit-instructions" rows="1" style="width:100%;margin-bottom:6px" placeholder="Instructions (optional)…">' + esc(q.instructions || '') + '</textarea>';
 
@@ -3542,6 +3890,10 @@ window.EduCBTQS = {
             // Passage
             var editPass = card.querySelector('.qs-edit-passage');
             if (editPass) { data.passage_id = parseInt(editPass.value) || 0; }
+
+            // Section: only sent when one is chosen and it is different, so saving an edit never disturbs it.
+            var editSec = card.querySelector('.qs-edit-section');
+            if (editSec && editSec.value && editSec.value !== String(q.section || '')) { data.section = editSec.value; }
 
             // Instructions
             var editInst = card.querySelector('.qs-edit-instructions');
@@ -3831,7 +4183,7 @@ window.EduCBTQS = {
             if (!title) { alert('Passage title is required.'); return; }
             if (!body && !img) { alert('Passage body or image is required.'); return; }
 
-            apiCall('POST', 'passages', { title: title, passage_type: type, body: body, image: img })
+            apiCall('POST', 'passages', { title: title, passage_type: type, body: body, image: img, subject_id: parseInt(subjectSel.value) || 0 })
                 .then(function(r) {
                     if (r.success) {
                         var newPassage = { id: r.id, title: title, passage_type: type, body: body, image: img };
@@ -3849,6 +4201,7 @@ window.EduCBTQS = {
 
                         overlay.remove();
                         showSaved('Passage created');
+                        if (typeof afterPassageCreated === 'function') { afterPassageCreated(newPassage); }
                     } else {
                         alert('Failed: ' + (r.error || 'unknown'));
                     }

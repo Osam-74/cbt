@@ -7,7 +7,7 @@
 global $pass, $fail, $wpdb; $pass = 0; $fail = 0;
 function ok( $name, $cond ) { global $pass, $fail; if ( $cond ) { $pass++; } else { $fail++; echo "FAIL  $name\n"; } }
 use EduCBTPro\Services\CalendarService as C;
-use EduCBTPro\Services\TimetableService as T;
+use EduCBTPro\Services\ClassTimetableService as T;
 use EduCBTPro\Core\Schema;
 use EduCBTPro\Core\Capabilities as Cap;
 

@@ -5,7 +5,7 @@
  * Changes no data. WordPress is loaded only for its sanitising helpers.
  */
 use EduCBTPro\Services\CalendarService as C;
-use EduCBTPro\Services\TimetableService as T;
+use EduCBTPro\Services\ClassTimetableService as T;
 
 global $pass, $fail; $pass = 0; $fail = 0;
 function ok( bool $c, string $m ): void { global $pass, $fail; if ( $c ) { $pass++; } else { $fail++; echo "FAIL: $m\n"; } }

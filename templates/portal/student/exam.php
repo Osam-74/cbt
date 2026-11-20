@@ -226,6 +226,7 @@ label[for="exam-code"]{font-size:13px;font-weight:600;color:var(--forest-dark);d
 #exam-number{display:inline-block;background:var(--forest-dark);color:var(--white);font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:999px;margin-bottom:18px;}
 .exam-passage{padding:24px;background:var(--lemon-soft);border:1px solid var(--line);border-radius:var(--radius-md);margin-bottom:24px;font-size:15px;line-height:1.8;color:var(--ink);font-style:italic;}
 .exam-passage h3{font-size:14px;color:var(--forest-dark);margin-bottom:10px;font-style:normal;}
+.exam-passage__instruction{font-size:14px;font-weight:600;color:var(--forest-dark);margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);}
 .exam-passage img{max-width:100%;border-radius:var(--radius-sm);margin:12px 0;}
 .exam-text{font-size:19px;line-height:1.5;color:var(--ink);font-weight:500;margin-bottom:24px;}
 .exam-text u{text-decoration-color:var(--lemon-deep);text-decoration-thickness:2.5px;}

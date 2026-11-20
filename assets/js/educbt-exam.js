@@ -383,7 +383,10 @@
         var passage = q.passage_id && state.passages[q.passage_id];
         if (passage) {
             el.passage.hidden = false;
-            el.passage.innerHTML = '<h3>' + escapeHtml(passage.title || 'Read the following') + '</h3>'
+            // A passage's instruction ("Read the passage and answer questions 1 to 5") comes first, as it does on
+            // a printed paper. Passages saved before instructions existed have none and look exactly as before.
+            el.passage.innerHTML = (passage.instructions ? '<p class="exam-passage__instruction">' + passage.instructions + '</p>' : '')
+                + '<h3>' + escapeHtml(passage.title || 'Read the following') + '</h3>'
                 + (passage.image ? '<img src="' + encodeURI(passage.image) + '" alt="">' : '')
                 + '<div>' + passage.body + '</div>';
         } else {
