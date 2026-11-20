@@ -18,6 +18,11 @@ $classes = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$P}classes WHERE sch
 [ $CLS_A, $CLS_B, $CLS_C ] = array_map( 'intval', $classes );
 $SUBJ = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$P}subjects_v2 WHERE school_id=%d ORDER BY id LIMIT 1", $S ) );
 $SUBJ2 = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$P}subjects_v2 WHERE school_id=%d ORDER BY id LIMIT 1 OFFSET 1", $S ) );
+// This suite needs a school with a draft calendar and an empty bell schedule. Other tests (the browser ones especially) leave the
+// school published or with a schedule, so start from a known state instead of trusting whatever was left behind.
+foreach ( [ 'timetable_lessons', 'timetable_publication', 'timetable_periods' ] as $tbl ) { $wpdb->query( $wpdb->prepare( "DELETE FROM {$P}{$tbl} WHERE school_id=%d", $S ) ); }
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$P}calendar_event_classes WHERE school_id=%d", $S ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$P}calendar_events WHERE school_id=%d", $S ) );
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$P}academic_calendars WHERE school_id=%d", $S ) );
 ok( 'fixture: school, session, three classes, two subjects exist', $S && $SESSION && $CLS_A && $CLS_B && $CLS_C && $SUBJ && $SUBJ2 );
 
 // a second school to prove one school can never touch another's rows

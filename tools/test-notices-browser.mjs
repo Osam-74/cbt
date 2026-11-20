@@ -4,15 +4,21 @@ import { execSync } from 'node:child_process';
 const BASE='http://127.0.0.1:8080'; let pass=0, fail=0;
 const ok=(n,c,d='')=>{ if(c){pass++;console.log('PASS  '+n);}else{fail++;console.log('FAIL  '+n+'  '+String(d).slice(0,220));} };
 const sql=q=>execSync(`mysql wp_test -N -e "${q}"`,{cwd:'/app/conversations/6aa0f8fb35533b8915a1d696/plugin/wp'}).toString().trim();
-sql(`delete from wp_educbt_notifications where school_id=819 and type in ('calendar_event','timetable_published'); delete from wp_educbt_calendar_event_classes where event_id in (select id from wp_educbt_calendar_events where title like 'BELL TEST%'); delete from wp_educbt_calendar_events where title like 'BELL TEST%'; update wp_educbt_academic_calendars set state='published' where school_id=819`);
+sql(`delete from wp_educbt_notifications where school_id=819 and type in ('calendar_event','timetable_published'); delete from wp_educbt_calendar_event_classes where event_id in (select id from wp_educbt_calendar_events where title like 'BELL TEST%'); delete from wp_educbt_calendar_events where title like 'BELL TEST%'`);
 const b=await chromium.launch();
 async function login(u){ const page=await (await b.newContext({viewport:{width:1300,height:950}})).newPage(); const errs=[]; page.on('pageerror',e=>errs.push(e.message)); page.on('dialog',d=>d.accept());
   await page.goto(BASE+'/portal/login/'); await page.fill('input[name="username"]',u); await page.fill('input[name="password"]','PsTest#2026x');
   await Promise.all([page.waitForNavigation({waitUntil:'load'}).catch(()=>{}), page.click('button[type="submit"]')]); return {page,errs}; }
 const count=async page=>{ await page.goto(BASE+'/portal/'); await page.waitForTimeout(600); const t=await page.locator('.educbt-bell__count').first().textContent().catch(()=>null); return t?+t.trim():0; };
 try {
-  const S=await login('pst_student1'); const before=await count(S.page);
+  const S=await login('pst_student1');
   const P=await login('DSS001.STF.007'); const pg=P.page;
+  // make sure the calendar is published, the way the office does it: with the Publish button
+  await pg.goto(BASE+'/portal/calendar/'); await pg.waitForTimeout(700);
+  if (await pg.locator('button[name=state][value=published]').count()) { await pg.locator('button[name=state][value=published]').click(); await pg.waitForLoadState('load'); await pg.waitForTimeout(700); }
+  ok('the calendar is published', sql(`select state from wp_educbt_academic_calendars where school_id=819 order by id desc limit 1`)==='published');
+  sql(`delete from wp_educbt_notifications where school_id=819 and type in ('calendar_event','timetable_published')`);
+  const before=await count(S.page);
   await pg.goto(BASE+'/portal/calendar/?d=2027-05-20&add=1'); await pg.waitForTimeout(900);
   await pg.fill('input[name="title"]','BELL TEST inter-house'); await pg.fill('input[name="venue"]','Sports field');
   await pg.selectOption('#cal-aud','classes'); await pg.locator('#cal-classes .chip-select__input').click();
