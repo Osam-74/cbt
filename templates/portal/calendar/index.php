@@ -55,7 +55,7 @@ $grid_to = $first->modify( '+' . ( $cells - $lead - 1 ) . ' days' )->format( 'Y-
 $entries = $session_id ? $svc->entries( $school_id, $session_id, $grid_from, $grid_to, $viewer ) : [];
 $today   = gmdate( 'Y-m-d', (int) current_time( 'timestamp' ) );
 $prev    = $first->modify( '-1 month' )->format( 'Y-m' ); $next = $first->modify( '+1 month' )->format( 'Y-m' );
-$url     = static fn ( array $q ): string => esc_url( add_query_arg( $q, remove_query_arg( [ 'm', 'session', 'edit' ] ) ) );
+$url     = static fn ( array $q ): string => esc_url( add_query_arg( $q, remove_query_arg( [ 'm', 'session', 'edit', 'd', 'add' ] ) ) );
 
 $by_day = [];
 foreach ( $entries as $e ) {
@@ -77,8 +77,18 @@ if ( $manage && $edit_id && $edit === null ) {
 $classes = $manage ? (array) $GLOBALS['wpdb']->get_results( $GLOBALS['wpdb']->prepare( 'SELECT id, display_name FROM ' . \EduCBTPro\Core\Schema::table( 'classes' ) . ' WHERE school_id = %d ORDER BY display_name', $school_id ), ARRAY_A ) : [];
 $ev = static fn ( string $k, $d = '' ) => $edit[ $k ] ?? $d;
 
+// The date picked on the grid. Its entries open in a panel under the grid, where a manager can edit them or add one.
+$sel = (string) ( $_GET['d'] ?? $_POST['sel_date'] ?? '' );
+$sel = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $sel ) && checkdate( (int) substr( $sel, 5, 2 ), (int) substr( $sel, 8, 2 ), (int) substr( $sel, 0, 4 ) ) ? $sel : '';
+if ( $sel === '' && $edit !== null && ! empty( $edit['starts_on'] ) ) { $sel = (string) $edit['starts_on']; }
+$sel_entries = [];
+if ( $sel !== '' && $session_id ) {
+    $sel_entries = array_values( array_filter( $svc->entries( $school_id, $session_id, $sel, $sel, $viewer ), static fn ( $e ) => $e['starts_on'] <= $sel && $e['ends_on'] >= $sel ) );
+}
+
+
 $educbt_title = 'Academic Calendar';
-$educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $cal, $sessions, $session_id, $ym, $y, $mo, $first, $lead, $days_in, $cells, $grid_from, $by_day, $in_month, $today, $prev, $next, $url, $edit, $ev, $classes ): void {
+$educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $cal, $sessions, $session_id, $ym, $y, $mo, $first, $lead, $days_in, $cells, $grid_from, $by_day, $in_month, $today, $prev, $next, $url, $edit, $ev, $classes, $sel, $sel_entries ): void {
     $cats = C::CATEGORIES;
     ?>
     <?php if ( $notice !== '' ) : ?><div class="educbt-card" role="status"><p><?php echo esc_html( $notice ); ?></p></div><?php endif; ?>
@@ -128,16 +138,117 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
             <?php foreach ( [ 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun' ] as $d ) : ?><div class="cal-dow"><?php echo esc_html( $d ); ?></div><?php endforeach; ?>
             <?php for ( $i = 0; $i < $cells; $i++ ) :
                 $date = gmdate( 'Y-m-d', strtotime( $grid_from . ' UTC +' . $i . ' day' ) );
-                $out  = substr( $date, 0, 7 ) !== $ym; ?>
-                <div class="cal-day <?php echo $out ? 'is-out' : ''; ?> <?php echo $date === $today ? 'is-today' : ''; ?>">
+                $out  = substr( $date, 0, 7 ) !== $ym;
+                $n_on = count( $by_day[ $date ] ?? [] ); ?>
+                <a class="cal-day <?php echo $out ? 'is-out' : ''; ?> <?php echo $date === $today ? 'is-today' : ''; ?> <?php echo $date === $sel ? 'is-selected' : ''; ?>"
+                   href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id, 'd' => $date ] ); ?>#cal-day-panel" role="gridcell" data-date="<?php echo esc_attr( $date ); ?>"
+                   aria-label="<?php echo esc_attr( mysql2date( 'l j F Y', $date ) . ( $n_on ? ', ' . $n_on . ' ' . ( $n_on === 1 ? 'entry' : 'entries' ) : '' ) ); ?>" <?php echo $date === $sel ? 'aria-current="date"' : ''; ?>>
                     <span class="cal-num"><?php echo esc_html( (string) (int) substr( $date, 8, 2 ) ); ?></span>
                     <?php foreach ( array_slice( $by_day[ $date ] ?? [], 0, 3 ) as $e ) : ?>
                         <span class="cal-chip cat-<?php echo esc_attr( (string) $e['category'] ); ?> <?php echo $e['status'] === 'cancelled' ? 'is-cancelled' : ''; ?>" title="<?php echo esc_attr( (string) $e['title'] ); ?>"><?php echo esc_html( (string) $e['title'] ); ?></span>
                     <?php endforeach; ?>
-                    <?php if ( count( $by_day[ $date ] ?? [] ) > 3 ) : ?><span class="educbt-muted" style="font-size:11px">+<?php echo esc_html( (string) ( count( $by_day[ $date ] ) - 3 ) ); ?> more</span><?php endif; ?>
-                </div>
+                    <?php if ( $n_on > 3 ) : ?><span class="cal-more">+<?php echo esc_html( (string) ( $n_on - 3 ) ); ?> more</span><?php endif; ?>
+                </a>
             <?php endfor; ?>
         </div>
+        <p class="educbt-muted cal-noprint cal-hint"><?php echo $manage ? 'Select a date to see what is on it, change it, or add something to it.' : 'Select a date to see what is on it.'; ?></p>
+
+        <?php if ( $sel !== '' ) :
+            $sel_nice = mysql2date( 'l j F Y', $sel );
+            $form_open = $manage && ( $edit || ! empty( $warnings ) || ! empty( $errors ) || isset( $_GET['add'] ) );
+        ?>
+        <div id="cal-day-panel" class="cal-panel" tabindex="-1">
+            <div class="cal-panel__head">
+                <h3><?php echo esc_html( $sel_nice ); ?></h3>
+                <a class="educbt-btn cal-noprint" href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id ] ); ?>">Close</a>
+            </div>
+            <?php if ( empty( $sel_entries ) ) : ?>
+                <p class="educbt-muted" style="margin:6px 0 0">Nothing is scheduled for this date.</p>
+            <?php else : ?>
+            <ul class="cal-agenda">
+                <?php foreach ( $sel_entries as $e ) : $is_edit = $edit && (int) ( $edit['event_id'] ?? 0 ) === (int) $e['id'] && $e['kind'] === 'event'; ?>
+                <li>
+                    <strong <?php echo $e['status'] === 'cancelled' ? 'style="text-decoration:line-through"' : ''; ?>><?php echo esc_html( (string) $e['title'] ); ?></strong>
+                    <span class="educbt-pill"><?php echo esc_html( $cats[ $e['category'] ] ?? '' ); ?></span>
+                    <?php if ( $e['status'] === 'cancelled' ) : ?><span class="educbt-pill educbt-pill--draft">Cancelled</span><?php endif; ?>
+                    <?php if ( $manage && $e['kind'] === 'event' && isset( $e['published'] ) && ! (int) $e['published'] ) : ?><span class="educbt-pill educbt-pill--draft">Hidden from others</span><?php endif; ?>
+                    <div class="educbt-muted" style="font-size:12.5px;margin-top:3px">
+                        <?php echo esc_html( mysql2date( 'D j M', $e['starts_on'] ) . ( $e['ends_on'] !== $e['starts_on'] ? ' to ' . mysql2date( 'D j M', $e['ends_on'] ) : '' ) ); ?>
+                        <?php if ( ! $e['all_day'] && $e['start_time'] ) : ?> · <?php echo esc_html( substr( (string) $e['start_time'], 0, 5 ) . ( $e['end_time'] ? ' to ' . substr( (string) $e['end_time'], 0, 5 ) : '' ) ); ?><?php endif; ?>
+                        <?php if ( ! empty( $e['venue'] ) ) : ?> · <?php echo esc_html( (string) $e['venue'] ); ?><?php endif; ?>
+                        <?php if ( ! empty( $e['repeats'] ) ) : ?> · repeats<?php endif; ?>
+                    </div>
+                    <?php if ( ! empty( $e['description'] ) ) : ?><div style="margin-top:6px"><?php echo wp_kses_post( wpautop( (string) $e['description'] ) ); ?></div><?php endif; ?>
+                    <?php if ( ! empty( $e['attachment_url'] ) ) : ?><div style="margin-top:4px"><a href="<?php echo esc_url( (string) $e['attachment_url'] ); ?>" rel="noopener">Related document</a></div><?php endif; ?>
+                    <?php if ( $manage && $e['kind'] === 'event' ) : ?>
+                    <div class="cal-noprint" style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+                        <?php if ( ! $is_edit ) : ?><a class="educbt-btn" style="padding:4px 12px;font-size:12.5px" href="<?php echo $url( [ 'edit' => (int) $e['id'], 'm' => $ym, 'session' => $session_id, 'd' => $sel ] ); ?>#cal-form">Edit</a><?php endif; ?>
+                        <form method="post"><?php wp_nonce_field( 'educbt_cal_delete' ); ?><input type="hidden" name="cal_action" value="delete"><input type="hidden" name="sel_date" value="<?php echo esc_attr( $sel ); ?>"><input type="hidden" name="event_id" value="<?php echo esc_attr( (string) $e['id'] ); ?>">
+                            <button class="educbt-btn" style="padding:4px 12px;font-size:12.5px;color:#c44;border-color:#e0c4c4" onclick="return confirm('Remove this event? A scheduled event is cancelled and kept on the calendar.')">Cancel event</button></form>
+                    </div>
+                    <?php elseif ( $manage && $e['kind'] !== 'event' ) : ?>
+                        <div class="educbt-muted cal-noprint" style="font-size:12px;margin-top:6px">Kept up to date from <?php echo $e['kind'] === 'exam' ? 'the exam timetable' : 'the term dates'; ?>.</div>
+                    <?php endif; ?>
+                </li>
+                <?php endforeach; ?>
+            </ul>
+            <?php endif; ?>
+
+            <?php if ( $manage ) : ?>
+            <div id="cal-form" class="cal-noprint cal-formwrap">
+                <?php if ( ! $form_open ) : ?>
+                    <a class="educbt-btn educbt-btn--primary" href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id, 'd' => $sel, 'add' => 1 ] ); ?>#cal-form">Add an event on this date</a>
+                <?php else : ?>
+                <h4 style="margin:0 0 10px"><?php echo $edit && ! empty( $edit['event_id'] ) ? 'Edit event' : 'Add an event on ' . esc_html( $sel_nice ); ?></h4>
+                <?php if ( ! empty( $warnings ) ) : ?>
+                    <div class="cal-warn">
+                        <strong>Check before saving</strong>
+                        <ul style="margin:6px 0 0 18px"><?php foreach ( $warnings as $w ) : ?><li><?php echo esc_html( $w ); ?></li><?php endforeach; ?></ul>
+                    </div>
+                <?php endif; ?>
+                <form method="post" class="educbt-form cal-form">
+                    <?php wp_nonce_field( 'educbt_cal_save' ); ?>
+                    <input type="hidden" name="cal_action" value="save"><input type="hidden" name="sel_date" value="<?php echo esc_attr( $sel ); ?>"><input type="hidden" name="event_id" value="<?php echo esc_attr( (string) $ev( 'event_id', 0 ) ); ?>">
+                    <?php $d_start = (string) $ev( 'starts_on', $sel ); $d_end = (string) $ev( 'ends_on', $edit ? '' : $sel ); ?>
+                    <label class="full"><span>Title</span><input type="text" name="title" maxlength="191" required value="<?php echo esc_attr( (string) $ev( 'title' ) ); ?>"></label>
+                    <label><span>Category</span><select name="category"><?php foreach ( $cats as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'category', 'school_event' ), $k ); ?>><?php echo esc_html( $l ); ?></option><?php endforeach; ?></select></label>
+                    <label><span>Status</span><select name="status"><?php foreach ( C::STATUSES as $k ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'status', 'scheduled' ), $k ); ?>><?php echo esc_html( ucfirst( $k ) ); ?></option><?php endforeach; ?></select></label>
+                    <label><span>Starts</span><input type="date" name="starts_on" required value="<?php echo esc_attr( $d_start ); ?>"></label>
+                    <label><span>Ends</span><input type="date" name="ends_on" value="<?php echo esc_attr( $d_end ); ?>"></label>
+                    <label class="full cal-check"><input type="checkbox" name="all_day" value="1" id="cal-allday" <?php checked( ! isset( $edit['all_day'] ) || (int) $edit['all_day'] === 1 ); ?>> <span>All-day event</span></label>
+                    <label class="cal-time"><span>From</span><input type="time" name="start_time" value="<?php echo esc_attr( substr( (string) $ev( 'start_time' ), 0, 5 ) ); ?>"></label>
+                    <label class="cal-time"><span>To</span><input type="time" name="end_time" value="<?php echo esc_attr( substr( (string) $ev( 'end_time' ), 0, 5 ) ); ?>"></label>
+                    <label><span>Venue</span><input type="text" name="venue" maxlength="191" value="<?php echo esc_attr( (string) $ev( 'venue' ) ); ?>"></label>
+                    <label><span>Who is it for?</span><select name="audience" id="cal-aud"><?php foreach ( C::AUDIENCES as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'audience', 'everyone' ), $k ); ?>><?php echo esc_html( $l ); ?></option><?php endforeach; ?></select></label>
+                    <div class="full" id="cal-classes" style="display:none">
+                        <span class="cal-lbl">Classes</span>
+                        <?php echo \EduCBTPro\Frontend\ChipField::render( 'class_ids[]', array_map( static fn ( $c ) => [ 'value' => (string) $c['id'], 'label' => (string) $c['display_name'] ], $classes ), array_map( 'strval', (array) $ev( 'class_ids', [] ) ), 'Click to choose one or more classes…', true ); // phpcs:ignore WordPress.Security.EscapeOutput ?>
+                    </div>
+                    <label><span>Repeats</span><select name="repeat_rule"><?php foreach ( [ 'none' => 'Does not repeat', 'daily' => 'Daily', 'weekly' => 'Weekly', 'monthly' => 'Monthly', 'yearly' => 'Yearly' ] as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'repeat_rule', 'none' ), $k ); ?>><?php echo esc_html( $l ); ?></option><?php endforeach; ?></select></label>
+                    <label><span>Every</span><input type="number" name="repeat_every" min="1" max="52" value="<?php echo esc_attr( (string) $ev( 'repeat_every', 1 ) ); ?>"></label>
+                    <label><span>Until</span><input type="date" name="repeat_until" value="<?php echo esc_attr( (string) $ev( 'repeat_until' ) ); ?>"></label>
+                    <label><span>Remind (days before)</span><input type="number" name="remind_days_before" min="0" max="60" value="<?php echo esc_attr( (string) $ev( 'remind_days_before', 0 ) ); ?>"></label>
+                    <label class="full"><span>Description</span><textarea name="description" rows="3"><?php echo esc_textarea( (string) $ev( 'description' ) ); ?></textarea></label>
+                    <label class="full"><span>Link to a document (optional)</span><input type="url" name="attachment_url" placeholder="https://" value="<?php echo esc_attr( (string) $ev( 'attachment_url' ) ); ?>"></label>
+                    <label class="full cal-check"><input type="checkbox" name="published" value="1" <?php checked( ! isset( $edit['published'] ) || (int) $edit['published'] === 1 ); ?>> <span>Show to the people it is for (once the calendar is published)</span></label>
+                    <?php if ( ! empty( $warnings ) ) : ?>
+                        <label class="full cal-check"><input type="checkbox" name="override" value="1"> <span>Save anyway</span></label>
+                        <label class="full"><span>Why?</span><input type="text" name="override_note" maxlength="300" placeholder="Kept with the event for the record"></label>
+                    <?php endif; ?>
+                    <div class="full cal-actions"><button class="educbt-btn educbt-btn--primary" type="submit">Save event</button>
+                        <a class="educbt-btn" href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id, 'd' => $sel ] ); ?>#cal-day-panel">Cancel</a></div>
+                </form>
+                <script>
+                (function(){var a=document.getElementById('cal-aud'),d=document.getElementById('cal-allday');
+                  function f(){document.getElementById('cal-classes').style.display=a.value==='classes'?'block':'none';
+                    document.querySelectorAll('.cal-time').forEach(function(x){x.style.display=d.checked?'none':'flex';});}
+                  a.addEventListener('change',f);d.addEventListener('change',f);f();})();
+                </script>
+                <?php endif; ?>
+            </div>
+            <?php endif; ?>
+        </div>
+        <?php endif; ?>
 
         <h3 style="margin:18px 0 8px">This month</h3>
         <?php if ( empty( $in_month ) ) : ?>
@@ -159,7 +270,7 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
                 <?php if ( ! empty( $e['attachment_url'] ) ) : ?><div style="margin-top:4px"><a href="<?php echo esc_url( (string) $e['attachment_url'] ); ?>" rel="noopener">Related document</a></div><?php endif; ?>
                 <?php if ( $manage && $e['kind'] === 'event' ) : ?>
                 <div class="cal-noprint" style="display:flex;gap:6px;margin-top:8px">
-                    <a class="educbt-btn" style="padding:4px 12px;font-size:12.5px" href="<?php echo $url( [ 'edit' => (int) $e['id'], 'm' => $ym, 'session' => $session_id ] ); ?>">Edit</a>
+                    <a class="educbt-btn" style="padding:4px 12px;font-size:12.5px" href="<?php echo $url( [ 'edit' => (int) $e['id'], 'm' => $ym, 'session' => $session_id, 'd' => $e['starts_on'] ] ); ?>#cal-form">Edit</a>
                     <form method="post"><?php wp_nonce_field( 'educbt_cal_delete' ); ?><input type="hidden" name="cal_action" value="delete"><input type="hidden" name="event_id" value="<?php echo esc_attr( (string) $e['id'] ); ?>">
                         <button class="educbt-btn" style="padding:4px 12px;font-size:12.5px;color:#c44;border-color:#e0c4c4" onclick="return confirm('Remove this event? A scheduled event is cancelled and kept on the calendar.')">Cancel event</button></form>
                 </div>
@@ -173,51 +284,6 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
     </section>
     <?php endif; ?>
 
-    <?php if ( $manage ) : ?>
-    <details class="educbt-card cal-noprint" <?php echo ( $edit || ! empty( $warnings ) || ! empty( $errors ) ) ? 'open' : ''; ?>>
-        <summary style="cursor:pointer;font-weight:600"><?php echo $edit && ! empty( $edit['event_id'] ) ? 'Edit event' : 'Add an event'; ?></summary>
-        <?php if ( ! empty( $warnings ) ) : ?>
-            <div style="margin:10px 0;padding:10px;border:1px solid #e6c97a;background:#fdf6df;border-radius:8px">
-                <strong>Check before saving</strong>
-                <ul style="margin:6px 0 0 18px"><?php foreach ( $warnings as $w ) : ?><li><?php echo esc_html( $w ); ?></li><?php endforeach; ?></ul>
-            </div>
-        <?php endif; ?>
-        <form method="post" class="cal-form" style="margin-top:12px">
-            <?php wp_nonce_field( 'educbt_cal_save' ); ?>
-            <input type="hidden" name="cal_action" value="save"><input type="hidden" name="event_id" value="<?php echo esc_attr( (string) $ev( 'event_id', 0 ) ); ?>">
-            <label class="full">Title <input class="educbt-input" name="title" maxlength="191" required value="<?php echo esc_attr( (string) $ev( 'title' ) ); ?>"></label>
-            <label>Category <select class="educbt-input" name="category"><?php foreach ( $cats as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'category', 'school_event' ), $k ); ?>><?php echo esc_html( $l ); ?></option><?php endforeach; ?></select></label>
-            <label>Status <select class="educbt-input" name="status"><?php foreach ( C::STATUSES as $k ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'status', 'scheduled' ), $k ); ?>><?php echo esc_html( ucfirst( $k ) ); ?></option><?php endforeach; ?></select></label>
-            <label>Starts <input class="educbt-input" type="date" name="starts_on" required value="<?php echo esc_attr( (string) $ev( 'starts_on' ) ); ?>"></label>
-            <label>Ends <input class="educbt-input" type="date" name="ends_on" value="<?php echo esc_attr( (string) $ev( 'ends_on' ) ); ?>"></label>
-            <label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="all_day" value="1" id="cal-allday" <?php checked( ! isset( $edit['all_day'] ) || (int) $edit['all_day'] === 1 ); ?>> All-day event</label>
-            <label class="cal-time">From <input class="educbt-input" type="time" name="start_time" value="<?php echo esc_attr( substr( (string) $ev( 'start_time' ), 0, 5 ) ); ?>"></label>
-            <label class="cal-time">To <input class="educbt-input" type="time" name="end_time" value="<?php echo esc_attr( substr( (string) $ev( 'end_time' ), 0, 5 ) ); ?>"></label>
-            <label>Venue <input class="educbt-input" name="venue" maxlength="191" value="<?php echo esc_attr( (string) $ev( 'venue' ) ); ?>"></label>
-            <label>Who is it for? <select class="educbt-input" name="audience" id="cal-aud"><?php foreach ( C::AUDIENCES as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'audience', 'everyone' ), $k ); ?>><?php echo esc_html( $l ); ?></option><?php endforeach; ?></select></label>
-            <label class="full" id="cal-classes" style="display:none">Classes <select class="educbt-input" name="class_ids[]" multiple size="5"><?php foreach ( $classes as $c ) : ?><option value="<?php echo esc_attr( (string) $c['id'] ); ?>" <?php echo in_array( (int) $c['id'], array_map( 'intval', (array) $ev( 'class_ids', [] ) ), true ) ? 'selected' : ''; ?>><?php echo esc_html( (string) $c['display_name'] ); ?></option><?php endforeach; ?></select></label>
-            <label>Repeats <select class="educbt-input" name="repeat_rule"><?php foreach ( [ 'none' => 'Does not repeat', 'daily' => 'Daily', 'weekly' => 'Weekly', 'monthly' => 'Monthly', 'yearly' => 'Yearly' ] as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $ev( 'repeat_rule', 'none' ), $k ); ?>><?php echo esc_html( $l ); ?></option><?php endforeach; ?></select></label>
-            <label>Every <input class="educbt-input" type="number" name="repeat_every" min="1" max="52" value="<?php echo esc_attr( (string) $ev( 'repeat_every', 1 ) ); ?>"></label>
-            <label>Until <input class="educbt-input" type="date" name="repeat_until" value="<?php echo esc_attr( (string) $ev( 'repeat_until' ) ); ?>"></label>
-            <label>Remind (days before) <input class="educbt-input" type="number" name="remind_days_before" min="0" max="60" value="<?php echo esc_attr( (string) $ev( 'remind_days_before', 0 ) ); ?>"></label>
-            <label class="full">Description <textarea class="educbt-input" name="description" rows="3"><?php echo esc_textarea( (string) $ev( 'description' ) ); ?></textarea></label>
-            <label class="full">Link to a document (optional) <input class="educbt-input" type="url" name="attachment_url" value="<?php echo esc_attr( (string) $ev( 'attachment_url' ) ); ?>"></label>
-            <label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="published" value="1" <?php checked( ! isset( $edit['published'] ) || (int) $edit['published'] === 1 ); ?>> Show to the people it is for (once the calendar is published)</label>
-            <?php if ( ! empty( $warnings ) ) : ?>
-                <label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="override" value="1"> Save anyway</label>
-                <label class="full">Why? <input class="educbt-input" name="override_note" maxlength="300" placeholder="Kept with the event for the record"></label>
-            <?php endif; ?>
-            <div class="full"><button class="educbt-btn educbt-btn--primary" type="submit">Save event</button>
-                <?php if ( $edit ) : ?><a class="educbt-btn" href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id ] ); ?>">Cancel</a><?php endif; ?></div>
-        </form>
-        <script>
-        (function(){var a=document.getElementById('cal-aud'),d=document.getElementById('cal-allday');
-          function f(){document.getElementById('cal-classes').style.display=a.value==='classes'?'flex':'none';
-            document.querySelectorAll('.cal-time').forEach(function(x){x.style.display=d.checked?'none':'flex';});}
-          a.addEventListener('change',f);d.addEventListener('change',f);f();})();
-        </script>
-    </details>
-    <?php endif; ?>
     <?php
 };
 

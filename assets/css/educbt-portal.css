@@ -1153,9 +1153,36 @@ body.educbt-portal .cal-chip.cat-academic { background: #efe7fa !important; colo
 body.educbt-portal .cal-chip.is-cancelled { text-decoration: line-through !important; opacity: .6 !important; }
 body.educbt-portal .cal-agenda { list-style: none !important; margin: 0 !important; padding: 0 !important; display: flex !important; flex-direction: column !important; gap: 8px !important; }
 body.educbt-portal .cal-agenda li { border: 1px solid var(--edu-line, #dfe6e2) !important; border-radius: 10px !important; padding: 10px 12px !important; background: #fff !important; }
-body.educbt-portal .cal-form { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+body.educbt-portal .cal-day { text-decoration: none !important; color: inherit !important; cursor: pointer !important; transition: background .12s ease, box-shadow .12s ease !important; }
+body.educbt-portal .cal-day:hover { background: #f4f9f6 !important; }
+body.educbt-portal .cal-day:focus-visible { outline: none !important; box-shadow: inset 0 0 0 2px #14532d, 0 0 0 3px rgba(20,83,45,.15) !important; }
+body.educbt-portal .cal-day.is-selected { background: #e8f3ec !important; box-shadow: inset 0 0 0 2px #14532d !important; }
+body.educbt-portal .cal-day.is-selected .cal-num { color: #14532d !important; }
+body.educbt-portal .cal-more { display: block !important; font-size: 11px !important; color: #5b6b63 !important; margin-top: 2px !important; }
+body.educbt-portal .cal-hint { margin: 10px 0 0 !important; font-size: 12.5px !important; }
+body.educbt-portal .cal-panel { margin-top: 16px !important; padding: 16px 18px !important; border: 1px solid #cfe0d6 !important; border-radius: 12px !important; background: #fbfdfc !important; box-shadow: 0 0 0 3px rgba(20,83,45,.06) !important; scroll-margin-top: 80px !important; }
+body.educbt-portal .cal-panel:focus { outline: none !important; }
+body.educbt-portal .cal-panel__head { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 10px !important; margin-bottom: 8px !important; }
+body.educbt-portal .cal-panel__head h3 { margin: 0 !important; font-size: 16px !important; }
+body.educbt-portal .cal-formwrap { margin-top: 16px !important; padding-top: 14px !important; border-top: 1px dashed #cfe0d6 !important; }
+body.educbt-portal .cal-warn { margin: 0 0 12px !important; padding: 10px 12px !important; border: 1px solid #e6c97a !important; background: #fdf6df !important; border-radius: 9px !important; font-size: 13px !important; }
+/* The event form follows the site's own field style: every control is full width with the same size, border and green glow. */
+body.educbt-portal .cal-form { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px 14px !important; }
 body.educbt-portal .cal-form .full { grid-column: 1 / -1 !important; }
-body.educbt-portal .cal-form label { display: flex !important; flex-direction: column !important; gap: 4px !important; font-size: 13px !important; }
+body.educbt-portal .cal-form label { display: flex !important; flex-direction: column !important; gap: 5px !important; font-size: 13px !important; margin: 0 !important; }
+body.educbt-portal .cal-form label > span, body.educbt-portal .cal-form .cal-lbl { font-weight: 600 !important; color: #33443b !important; font-size: 13px !important; }
+body.educbt-portal .cal-form .cal-lbl { display: block !important; margin-bottom: 5px !important; }
+body.educbt-portal .cal-form label.cal-check { flex-direction: row !important; align-items: center !important; gap: 8px !important; }
+body.educbt-portal .cal-form label.cal-check > span { font-weight: 500 !important; }
+body.educbt-portal .cal-form label.cal-check input[type="checkbox"] { width: auto !important; accent-color: #14532d !important; }
+body.educbt-portal .cal-form input[type="text"], body.educbt-portal .cal-form input[type="url"], body.educbt-portal .cal-form input[type="date"],
+body.educbt-portal .cal-form input[type="time"], body.educbt-portal .cal-form input[type="number"], body.educbt-portal .cal-form select, body.educbt-portal .cal-form textarea {
+    width: 100% !important; height: 42px !important; min-height: 42px !important; padding: 0 12px !important; border: 1px solid #d7dedb !important; border-radius: 9px !important; font: inherit !important; font-size: 14px !important;
+    background: #fff !important; color: #16211c !important; line-height: 1.4 !important; box-shadow: none !important; box-sizing: border-box !important; appearance: auto !important;
+}
+body.educbt-portal .cal-form input:focus, body.educbt-portal .cal-form select:focus, body.educbt-portal .cal-form textarea:focus { outline: none !important; border-color: #14532d !important; box-shadow: 0 0 0 3px rgba(20,83,45,.12) !important; }
+body.educbt-portal .cal-form textarea { height: auto !important; min-height: 84px !important; padding: 9px 12px !important; }
+body.educbt-portal .cal-form .cal-actions { display: flex !important; gap: 8px !important; }
 body.educbt-portal .tt-grid { width: 100% !important; border-collapse: collapse !important; background: #fff !important; }
 body.educbt-portal .tt-grid th, body.educbt-portal .tt-grid td { border: 1px solid var(--edu-line, #dfe6e2) !important; padding: 8px !important; font-size: 13px !important; vertical-align: top !important; text-align: left !important; }
 body.educbt-portal .tt-grid th { background: #f1f5f3 !important; font-weight: 600 !important; }

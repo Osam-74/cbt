@@ -27,7 +27,7 @@ class ChipField {
      * @param array<int,array{value:string,label:string}> $options
      * @param array<int,string>                           $selected
      */
-    public static function render( string $name, array $options, array $selected = [], string $placeholder = 'Click to select…' ): string {
+    public static function render( string $name, array $options, array $selected = [], string $placeholder = 'Click to select…', bool $searchable = false ): string {
         $selected_set = array_flip( array_map( 'strval', $selected ) );
 
         ob_start();
@@ -41,6 +41,9 @@ class ChipField {
                 <svg class="chip-select__arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </div>
             <div class="chip-select__dropdown" hidden>
+                <?php if ( $searchable ) : ?>
+                    <input type="search" class="chip-select__search" placeholder="Search…" autocomplete="off">
+                <?php endif; ?>
                 <?php foreach ( $options as $opt ) : ?>
                     <div class="chip-select__option<?php echo isset( $selected_set[ (string) $opt['value'] ] ) ? ' is-selected' : ''; ?>"
                          data-value="<?php echo esc_attr( (string) $opt['value'] ); ?>">
@@ -91,6 +94,11 @@ class ChipField {
             line-height: 1; color: #6b7280; padding: 0 2px; font-family: inherit;
         }
         .chip-select__remove:hover { color: #b91c1c; }
+        body.educbt-portal .chip-select__search { position: sticky; top: 0; width: calc(100% - 16px) !important; margin: 8px !important; padding: 7px 10px !important; border: 1px solid #d7dedb !important; border-radius: 8px !important; font-size: 13px !important; background: #fff !important; box-shadow: none !important; }
+        body.educbt-portal .chip-select__search:focus { outline: none !important; border-color: #14532d !important; box-shadow: 0 0 0 3px rgba(20,83,45,.12) !important; }
+        body.educbt-portal .chip-select__input { border: 1px solid #d7dedb !important; border-radius: 9px !important; background: #fff !important; }
+        body.educbt-portal .chip-select.is-open .chip-select__input, body.educbt-portal .chip-select__input:focus-within { border-color: #14532d !important; box-shadow: 0 0 0 3px rgba(20,83,45,.12) !important; }
+        .chip-select__option[hidden] { display: none !important; }
         </style>
         <script>
         (function () {
@@ -158,7 +166,21 @@ class ChipField {
                         d.hidden = true;
                     });
                     dropdown.hidden = isOpen;
+                    chipSelect.classList.toggle('is-open', !isOpen);
+                    var sb = dropdown.querySelector('.chip-select__search');
+                    if (sb && !isOpen) { sb.value = ''; sb.dispatchEvent(new Event('input')); setTimeout(function () { sb.focus(); }, 0); }
                 });
+
+                var search = dropdown.querySelector('.chip-select__search');
+                if (search) {
+                    search.addEventListener('click', function (e) { e.stopPropagation(); });
+                    search.addEventListener('input', function () {
+                        var q = search.value.trim().toLowerCase();
+                        dropdown.querySelectorAll('.chip-select__option').forEach(function (o) {
+                            o.hidden = q !== '' && o.textContent.toLowerCase().indexOf(q) === -1;
+                        });
+                    });
+                }
 
                 chipSelect.querySelectorAll('.chip-select__option').forEach(function (opt) {
                     opt.addEventListener('click', function (e) {
@@ -170,6 +192,7 @@ class ChipField {
                 document.addEventListener('click', function (e) {
                     if (!chipSelect.contains(e.target)) {
                         dropdown.hidden = true;
+                        chipSelect.classList.remove('is-open');
                     }
                 });
             }
@@ -177,6 +200,8 @@ class ChipField {
             function initAll() {
                 document.querySelectorAll('.educbt-chipfield').forEach(init);
             }
+            // Fields inserted after load (a panel opened by a click) call this to wake up.
+            window.EduCBTChipFields = { init: initAll };
 
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', initAll);
