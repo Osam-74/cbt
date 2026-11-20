@@ -81,7 +81,7 @@ if ( $session_id > 0 ) {
         $wpdb->prepare(
             "SELECT st.id, st.admission_number, st.first_name, st.last_name, st.gender, st.status,
                     st.passport_photo, st.parent_information, st.parent_phone, st.parent_email,
-                    st.address, c.display_name AS class_name
+                    st.address, c.display_name AS class_name, c.arm AS arm_name, e.class_id AS class_id, c.level_id AS level_id
              FROM {$enrollments} e
              INNER JOIN {$wpdb->prefix}educbt_students st ON st.id = e.student_id
              LEFT JOIN {$class_table} c ON c.id = e.class_id
@@ -112,9 +112,20 @@ if ( $session_id > 0 ) {
     );
 }
 
+// Splitting a class into arms is an office job (see PortalActions::assign_arms).
+$can_assign_arms = $educbt['scope']->is_school_wide() && \EduCBTPro\Core\Gate::allows( \EduCBTPro\Core\Capabilities::MANAGE_STUDENTS );
+$arm_targets     = [];
+if ( $can_assign_arms ) {
+    // Every class that has at least one sibling at its level, grouped by its own id: the panel offers the siblings of the class being split.
+    $arm_service = new \EduCBTPro\Services\ArmAssignmentService();
+    foreach ( $classes as $c ) {
+        $arm_targets[ (int) $c['id'] ] = $arm_service->arm_targets( $school_id, (int) $c['id'] );
+    }
+}
+
 $educbt_title = 'Students';
 
-$educbt_body = static function () use ( $flash, $classes, $students, $session, $session_id, $filter_class, $filter_status, $search, $problems, $tallies, $pending_count ): void {
+$educbt_body = static function () use ( $flash, $classes, $students, $session, $session_id, $filter_class, $filter_status, $search, $problems, $tallies, $pending_count, $can_assign_arms, $arm_targets ): void {
     require EDUCBT_PRO_PATH . 'templates/portal/partials/flash.php';
 
     if ( $pending_count > 0 && $filter_status !== 'pending_approval' ) : ?>
@@ -207,17 +218,52 @@ $educbt_body = static function () use ( $flash, $classes, $students, $session, $
                 <option value="all" <?php selected( $filter_status, 'all' ); ?>>All</option>
             </select>
             <noscript><button class="educbt-btn" type="submit">Filter</button></noscript>
+            <?php if ( $can_assign_arms && ! empty( $students ) ) : ?>
+                <button type="button" class="educbt-btn" id="arm-open" aria-expanded="false" aria-controls="arm-panel">Assign arms</button>
+            <?php endif; ?>
         </form>
+
+        <?php if ( $can_assign_arms && ! empty( $students ) ) : ?>
+        <?php // The tick boxes in the table below belong to THIS form through their form="" attribute, because the rows carry forms of their own and forms cannot nest. ?>
+        <form method="post" id="arm-panel" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" hidden
+              style="margin:0 0 14px;padding:14px;border:1px solid var(--edu-line,#e2e8f0);border-radius:12px;background:var(--edu-bg,#f8fafc)">
+            <input type="hidden" name="action" value="educbt_assign_arms">
+            <?php wp_nonce_field( 'educbt_assign_arms' ); ?>
+            <p style="margin:0 0 10px"><strong>Assign students to an arm</strong>
+                <span class="educbt-muted" style="font-size:.85rem"> Tick the students, choose the arm, then Apply. Their results, subjects and history stay with them.</span></p>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:.85rem">From class
+                    <select id="arm-from" class="educbt-input" style="min-width:160px">
+                        <?php foreach ( $classes as $c ) : if ( empty( $arm_targets[ (int) $c['id'] ] ) ) { continue; } ?>
+                            <option value="<?php echo esc_attr( (string) $c['id'] ); ?>" <?php selected( $filter_class, (int) $c['id'] ); ?>><?php echo esc_html( (string) $c['display_name'] ); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <label style="display:flex;flex-direction:column;gap:4px;font-size:.85rem">Move to arm
+                    <select name="to_class_id" id="arm-to" class="educbt-input" style="min-width:160px" required></select>
+                </label>
+                <button type="button" class="educbt-btn" id="arm-all">Tick all shown in that class</button>
+                <button type="button" class="educbt-btn" id="arm-none">Clear ticks</button>
+                <span id="arm-count" class="educbt-muted" aria-live="polite">0 selected</span>
+                <button type="submit" class="educbt-btn educbt-btn--primary" id="arm-apply" disabled>Apply</button>
+                <button type="button" class="educbt-btn" id="arm-close">Cancel</button>
+            </div>
+            <p id="arm-warn" style="display:none;margin:10px 0 0;color:#b3261e;font-size:.85rem"></p>
+        </form>
+        <?php endif; ?>
 
         <?php if ( empty( $students ) ) : ?>
             <p class="educbt-muted">No students enrolled yet.</p>
         <?php else : ?>
             <table class="educbt-table">
-                <thead><tr><th>Admission no.</th><th>Student</th><th>Class</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><?php if ( $can_assign_arms ) : ?><th class="arm-col" style="width:34px" hidden><span class="screen-reader-text">Select</span></th><?php endif; ?><th>Admission no.</th><th>Student</th><th>Class</th><th>Arm</th><th>Status</th><th></th></tr></thead>
                 <tbody>
                 <?php foreach ( $students as $student ) :
                     $sid = (int) $student['id']; ?>
-                    <tr>
+                    <tr data-class="<?php echo esc_attr( (string) (int) $student['class_id'] ); ?>">
+                        <?php if ( $can_assign_arms ) : ?>
+                            <td class="arm-col" hidden><input type="checkbox" class="arm-tick" name="student_ids[]" form="arm-panel" value="<?php echo esc_attr( (string) $sid ); ?>" data-class="<?php echo esc_attr( (string) (int) $student['class_id'] ); ?>" aria-label="Select <?php echo esc_attr( $student['first_name'] . ' ' . $student['last_name'] ); ?>"></td>
+                        <?php endif; ?>
                         <td><code><?php echo esc_html( (string) $student['admission_number'] ); ?></code></td>
                         <td>
                             <?php if ( ! empty( $student['passport_photo'] ) ) : ?>
@@ -227,6 +273,7 @@ $educbt_body = static function () use ( $flash, $classes, $students, $session, $
                             <?php echo esc_html( $student['first_name'] . ' ' . $student['last_name'] ); ?>
                         </td>
                         <td><?php echo esc_html( (string) $student['class_name'] ); ?></td>
+                        <td class="arm-cell"><?php echo (string) $student['arm_name'] !== '' ? esc_html( (string) $student['arm_name'] ) : '<span class="educbt-muted">None</span>'; ?></td>
                         <td>
                             <?php $st_status = (string) ( $student['status'] ?? 'active' ); ?>
                             <?php if ( $st_status === 'pending_approval' ) : ?>
@@ -267,7 +314,7 @@ $educbt_body = static function () use ( $flash, $classes, $students, $session, $
                         </td>
                     </tr>
                     <tr id="s-<?php echo esc_attr( (string) $sid ); ?>" hidden>
-                        <td colspan="5" style="background:var(--edu-bg)">
+                        <td colspan="<?php echo $can_assign_arms ? 7 : 6; ?>" style="background:var(--edu-bg)">
                             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="educbt-form" style="padding:12px 0" enctype="multipart/form-data">
                                 <input type="hidden" name="action" value="educbt_update_student">
                                 <input type="hidden" name="student_id" value="<?php echo esc_attr( (string) $sid ); ?>">
@@ -523,5 +570,65 @@ function educbtPreviewStudentPhoto(input, previewId) {
     }
 }
 </script>
+<?php if ( $can_assign_arms && ! empty( $students ) ) : ?>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    // The page body is drawn by the shell AFTER this script is printed, so wait for it.
+    var panel = document.getElementById('arm-panel'); if (!panel) { return; }
+    var armTargets = <?php echo wp_json_encode( $arm_targets ); ?>;
+    var openBtn = document.getElementById('arm-open'), closeBtn = document.getElementById('arm-close');
+    var from = document.getElementById('arm-from'), to = document.getElementById('arm-to');
+    var count = document.getElementById('arm-count'), apply = document.getElementById('arm-apply'), warn = document.getElementById('arm-warn');
+    var cols = document.querySelectorAll('.arm-col');
+    function ticks() { return Array.prototype.slice.call(document.querySelectorAll('.arm-tick')); }
+    function chosen() { return ticks().filter(function (t) { return t.checked; }); }
+
+    // The arms on offer are the classes at the same level as the class being split.
+    function fillTargets() {
+        var list = armTargets[from.value] || [];
+        to.innerHTML = '';
+        var first = document.createElement('option'); first.value = ''; first.textContent = list.length ? 'Choose an arm' : 'No arms set up for this level';
+        to.appendChild(first);
+        list.forEach(function (c) { var o = document.createElement('option'); o.value = c.id; o.textContent = c.name; to.appendChild(o); });
+    }
+    function refresh() {
+        var picked = chosen(), n = picked.length, outside = picked.filter(function (t) { return t.getAttribute('data-class') !== from.value; }).length;
+        count.textContent = n + ' selected';
+        var msg = '';
+        if (outside > 0) { msg = outside + ' of the ticked students are not in the "From class" chosen above. Untick them or change the class.'; }
+        warn.textContent = msg; warn.style.display = msg ? '' : 'none';
+        apply.disabled = !(n > 0 && to.value && outside === 0);
+        if (n > 0 && to.value && outside === 0) {
+            var label = from.options[from.selectedIndex].textContent.trim(), dest = to.options[to.selectedIndex].textContent.trim();
+            apply.textContent = 'Move ' + n + ' to ' + dest;
+            apply.setAttribute('data-confirm', 'Move ' + n + ' student' + (n === 1 ? '' : 's') + ' from ' + label + ' to ' + dest + '?');
+        } else { apply.textContent = 'Apply'; apply.removeAttribute('data-confirm'); }
+    }
+    function show(open) {
+        panel.hidden = !open; openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        cols.forEach(function (c) { c.hidden = !open; });
+        // the full-width edit rows must keep spanning the table
+        if (!open) { ticks().forEach(function (t) { t.checked = false; }); }
+        fillTargets(); refresh();
+    }
+    openBtn.addEventListener('click', function () { show(panel.hidden); });
+    closeBtn.addEventListener('click', function () { show(false); });
+    from.addEventListener('change', function () { ticks().forEach(function (t) { t.checked = false; }); fillTargets(); refresh(); });
+    to.addEventListener('change', refresh);
+    document.addEventListener('change', function (e) { if (e.target.classList && e.target.classList.contains('arm-tick')) { refresh(); } });
+    document.getElementById('arm-all').addEventListener('click', function () {
+        ticks().forEach(function (t) { t.checked = t.getAttribute('data-class') === from.value; }); refresh();
+    });
+    document.getElementById('arm-none').addEventListener('click', function () { ticks().forEach(function (t) { t.checked = false; }); refresh(); });
+    panel.addEventListener('submit', function (e) {
+        refresh();
+        if (apply.disabled) { e.preventDefault(); return; }
+        if (!window.confirm(apply.getAttribute('data-confirm'))) { e.preventDefault(); }
+    });
+    // Arrive with the panel open when the page was filtered to one class, so splitting a class is one click away.
+    fillTargets(); refresh();
+});
+</script>
+<?php endif; ?>
 <?php
 require EDUCBT_PRO_PATH . 'templates/portal/shell.php';

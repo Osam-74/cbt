@@ -296,6 +296,17 @@ $type = (string) ( $result['type'] ?? '' );
         <h2>Examination deleted</h2>
         <p>Its papers and timetable entries have been removed.</p>
 
+    <?php elseif ( $type === 'arms_assigned' ) :
+        $moved = (int) ( $result['moved'] ?? 0 ); $skipped = (array) ( $result['skipped'] ?? [] ); ?>
+        <h2><?php echo $moved > 0 ? esc_html( $moved . ' student' . ( $moved === 1 ? '' : 's' ) . ' moved to ' . (string) ( $result['class'] ?? '' ) ) : 'Nobody was moved'; ?></h2>
+        <?php if ( $moved > 0 ) : ?><p class="educbt-muted">Their results, subjects and history stay with them.</p><?php endif; ?>
+        <?php if ( $skipped ) : ?>
+            <p><strong><?php echo esc_html( (string) count( $skipped ) ); ?> not moved:</strong></p>
+            <ul style="margin:4px 0 0 18px">
+                <?php foreach ( $skipped as $sk ) : ?><li><?php echo esc_html( (string) ( $sk['name'] ?? '' ) ); ?>: <?php echo esc_html( (string) ( $sk['reason'] ?? '' ) ); ?></li><?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+
     <?php elseif ( $type === 'student_approved' ) : ?>
         <h2>Student approved</h2>
         <p>They are now on the class register and can sign in.</p>

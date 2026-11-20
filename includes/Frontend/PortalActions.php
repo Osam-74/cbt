@@ -109,6 +109,7 @@ class PortalActions {
         add_action( 'admin_post_educbt_activate_student', [ $this, 'activate_student' ] );
         add_action( 'admin_post_educbt_set_student_status', [ $this, 'set_student_status' ] );
         add_action( 'admin_post_educbt_approve_student', [ $this, 'approve_student' ] );
+        add_action( 'admin_post_educbt_assign_arms', [ $this, 'assign_arms' ] );
         add_action( 'admin_post_educbt_export_students', [ $this, 'export_students' ] );
         add_action( 'admin_post_educbt_export_assignments', [ $this, 'export_assignments' ] );
         add_action( 'admin_post_educbt_import_students', [ $this, 'import_students' ] );
@@ -3954,6 +3955,30 @@ class PortalActions {
      * Approve a pending student added by a class teacher: flip the student
      * and their enrolment from pending_approval to active.
      */
+    /**
+     * Split students of a class into the arms of their level. Office only: dividing a level is a school-wide decision, and a class
+     * teacher of "SS1" is not yet a teacher of "SS1 A", so a teacher-scoped version could never complete.
+     */
+    public function assign_arms(): void {
+        [ $school_id, $scope ] = $this->context( 'educbt_assign_arms' );
+
+        if ( ! Gate::allows( Capabilities::MANAGE_STUDENTS ) || ! $scope->is_school_wide() ) {
+            $this->fail( 'Only the school office can assign students to arms.' );
+        }
+
+        $ids = array_map( 'absint', (array) ( $_POST['student_ids'] ?? [] ) );
+        $to  = absint( $_POST['to_class_id'] ?? 0 );
+
+        $result = ( new \EduCBTPro\Services\ArmAssignmentService() )->assign( $school_id, $ids, $to, get_current_user_id() );
+
+        if ( empty( $result['success'] ) ) {
+            $this->fail( (string) ( $result['error'] ?? 'Could not assign arms.' ) );
+        }
+
+        $name = (string) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( 'SELECT display_name FROM ' . \EduCBTPro\Core\Schema::table( 'classes' ) . ' WHERE id = %d AND school_id = %d', $to, $school_id ) );
+        $this->succeed( [ 'type' => 'arms_assigned', 'moved' => (int) $result['moved'], 'class' => $name, 'skipped' => $result['skipped'] ] );
+    }
+
     public function approve_student(): void {
         [ $school_id ] = $this->context( 'educbt_approve_student' );
 
