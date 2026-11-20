@@ -2278,9 +2278,8 @@ window.EduCBTQS = {
             html += '<div style="padding:10px 12px;background:var(--edu-muted-bg,#f8fafc);border-radius:6px;border:1px solid var(--edu-line,#e2e8f0)">';
             html += '<label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer"><input type="checkbox" id="qe-is-passage"> Comprehension passage</label>';
             html += '<div id="qe-passage-box" style="display:none;margin-top:10px">';
-            html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">';
-            html += '<select id="qe-passage" class="educbt-input" style="flex:1"><option value="0">New passage</option></select>';
-            html += '<button type="button" id="qe-new-passage" class="educbt-btn" title="Write a new passage" style="font-size:1rem;line-height:1;padding:6px 12px">+</button>';
+            html += '<div style="margin-bottom:10px">';
+            html += '<select id="qe-passage" class="educbt-input" style="width:100%"><option value="0">New passage</option></select>';
             html += '</div>';
             html += '<div id="qe-passage-fields">';
             html += '<label class="educbt-muted" style="font-size:.8rem">Instruction</label>';
@@ -2419,17 +2418,6 @@ window.EduCBTQS = {
             });
         }
 
-        // New passage button: the "+" simply clears the choice so the instruction and passage boxes are
-        // empty and ready to write in; nothing is saved until the question itself is.
-        var newPassBtn = el('qe-new-passage');
-        if (newPassBtn) {
-            newPassBtn.addEventListener('click', function() {
-                var sel = el('qe-passage'); if (sel) { sel.value = '0'; }
-                var tick = el('qe-is-passage'); if (tick && !tick.checked) { tick.checked = true; }
-                syncPassageBox();
-                var t = el('qe-pass-title'); if (t) { t.focus(); }
-            });
-        }
         restorePassageMode();
         var passTick = el('qe-is-passage');
         if (passTick) { passTick.addEventListener('change', syncPassageBox); }

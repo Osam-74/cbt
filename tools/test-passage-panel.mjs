@@ -1,5 +1,12 @@
 // Browser check of the slimmed "link questions to a passage" panel. Needs pst_english (English Language, SS1). Run: node tools/test-passage-panel.mjs
 import { chromium } from '/tmp/educbt-browser/node_modules/playwright/index.mjs';
+import { execSync } from 'node:child_process';
+// Start from nothing: the English teacher's draft question sets, their questions and the school's passages. Earlier runs (and the
+// other passage suites) leave these behind, and these checks count questions, so a dirty set gives wrong numbers.
+const resetTeacherSets=()=>{ const q=x=>execSync(`mysql wp_test -N -e "${x}"`,{cwd:'/app/conversations/6aa0f8fb35533b8915a1d696/plugin/wp'}).toString();
+  const sets="select id from (select id from wp_educbt_question_sets where school_id=819 and status in ('draft','returned')) s";
+  q(`delete o from wp_educbt_question_options o join wp_educbt_questions qq on qq.id=o.question_id where qq.question_set_id in (${sets}); delete from wp_educbt_questions where question_set_id in (${sets}); delete from wp_educbt_question_sets where id in (${sets}); delete from wp_educbt_passages where school_id=819`); };
+resetTeacherSets();
 const BASE='http://127.0.0.1:8080'; let pass=0, fail=0;
 const ok=(n,c,d='')=>{ if(c){pass++;console.log('PASS  '+n);}else{fail++;console.log('FAIL  '+n+'  '+d);} };
 const b=await chromium.launch(); const page=await (await b.newContext({viewport:{width:1300,height:1300}})).newPage();
