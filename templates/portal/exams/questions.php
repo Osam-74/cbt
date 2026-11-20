@@ -500,6 +500,7 @@ window.EduCBTQS = {
             </label>
             <span class="educbt-muted" style="font-size:.7rem;margin-left:22px">60-obj English structure</span>
         </div>
+        <div id="qs-waec-why" class="educbt-muted" style="display:none;font-size:.78rem;align-self:flex-end;padding-bottom:6px;max-width:300px"></div>
     </div>
 </div>
 
@@ -1003,12 +1004,23 @@ window.EduCBTQS = {
         return isEnglish && isSenior;
     }
 
+    // Why the WAEC option is not on offer, once a subject and class are chosen. Silence here reads as "it is missing".
+    function waecReason() {
+        if (!subjectSel.value || !classSel.value) return '';
+        if (currentDeliveryMode === 'written') return 'WAEC Standard is for computer-based papers. Switch this paper to CBT to use it.';
+        var subject = (subjectSel.options[subjectSel.selectedIndex].textContent || '').toLowerCase();
+        if (subject.indexOf('english') === -1) return 'WAEC Standard is available for English Language only.';
+        return 'WAEC Standard is available for senior classes only (SS1 to SS3).';
+    }
+
     function refreshWaecVisibility() {
         var wrap = el('qs-waec-wrap');
         if (!wrap) return;
+        var why = el('qs-waec-why');
 
         if (currentDeliveryMode === 'written' || !waecEligible()) {
             wrap.style.display = 'none';
+            if (why) { var msg = waecReason(); why.textContent = msg; why.style.display = msg ? '' : 'none'; }
 
             // Never leave it silently ticked for a scope it cannot apply to.
             if (waecCheckbox && waecCheckbox.checked) {
@@ -1019,6 +1031,7 @@ window.EduCBTQS = {
         }
 
         wrap.style.display = '';
+        if (why) { why.style.display = 'none'; }
     }
 
     // WAEC mode checkbox
