@@ -35,7 +35,15 @@ class CalendarService {
         'administrative' => 'Administrative',
         'deadline'       => 'Deadline',
         'ceremonial'     => 'Ceremonial',
+        'mid_term_break' => 'Mid-term break',
+        'non_instructional' => 'Other non-instructional day',
     ];
+
+    /** Categories an administrator can lay over a date to change what that day is. Anything else is an ordinary event. */
+    public const OVERRIDES = [ 'public_holiday', 'school_holiday', 'mid_term_break', 'school_event', 'non_instructional' ];
+
+    /** The overrides that mean no lessons that day. A special event is an override too, but lessons may still run. */
+    public const NON_INSTRUCTIONAL = [ 'public_holiday', 'school_holiday', 'mid_term_break', 'non_instructional' ];
 
     public const STATUSES  = [ 'draft', 'scheduled', 'completed', 'cancelled' ];
     public const REPEATS   = [ 'none', 'daily', 'weekly', 'monthly', 'yearly' ];
@@ -419,6 +427,80 @@ class CalendarService {
      * @param array{manager:bool,staff:bool,teacher:bool,student:bool,guardian:bool,class_ids:array<int,int>} $viewer
      * @return array<int,array<string,mixed>> sorted by date then time
      */
+    /**
+     * What a date is when nobody has said anything about it, worked out from the term dates each time (nothing is stored):
+     * a weekday inside a term is a regular school day, a Saturday or Sunday inside a term is a weekend, and a date outside
+     * every term has no default. A date's override (an event in one of OVERRIDES) is applied on top by the page.
+     *
+     * @param array<int,array<string,mixed>> $terms rows with starts_on and ends_on
+     * @return string 'school_day' | 'weekend' | ''
+     */
+    public static function default_status( string $date, array $terms ): string {
+        $date = self::clean_date( $date );
+        if ( $date === '' ) {
+            return '';
+        }
+        foreach ( $terms as $t ) {
+            $from = self::clean_date( (string) ( $t['starts_on'] ?? '' ) );
+            $to   = self::clean_date( (string) ( $t['ends_on'] ?? '' ) );
+            if ( $from === '' || $to === '' || $date < $from || $date > $to ) {
+                continue;
+            }
+
+            return (int) gmdate( 'N', strtotime( $date . ' UTC' ) ) >= 6 ? 'weekend' : 'school_day';
+        }
+
+        return '';
+    }
+
+    /** Terms of one session with usable dates, oldest first. */
+    public function terms_for( int $school_id, int $session_id ): array {
+        global $wpdb;
+
+        return (array) $wpdb->get_results( $wpdb->prepare(
+            'SELECT id, title, term_order, starts_on, ends_on, is_current FROM ' . Schema::table( 'terms' ) . ' WHERE school_id = %d AND session_id = %d ORDER BY term_order, id',
+            $school_id, $session_id
+        ), ARRAY_A );
+    }
+
+    /**
+     * Set when a term resumes and closes. This writes the same terms table School Settings and the rest of the plugin read, so
+     * nothing has to be kept in step. Only dates change; no result, paper or enrolment is touched.
+     *
+     * @return array{success:bool,error?:string}
+     */
+    public function save_term_dates( int $school_id, int $session_id, int $term_id, string $starts_on, string $ends_on ): array {
+        global $wpdb;
+
+        if ( ! self::can_manage() ) {
+            return [ 'success' => false, 'error' => 'Only the school office can change term dates.' ];
+        }
+        $starts_on = self::clean_date( $starts_on );
+        $ends_on   = self::clean_date( $ends_on );
+        if ( $starts_on === '' || $ends_on === '' ) {
+            return [ 'success' => false, 'error' => 'Choose both the resumption date and the closing date.' ];
+        }
+        if ( $ends_on < $starts_on ) {
+            return [ 'success' => false, 'error' => 'The closing date cannot be before the resumption date.' ];
+        }
+        $table = Schema::table( 'terms' );
+        $row   = $wpdb->get_row( $wpdb->prepare( "SELECT id FROM {$table} WHERE id = %d AND school_id = %d AND session_id = %d", $term_id, $school_id, $session_id ), ARRAY_A );
+        if ( ! $row ) {
+            return [ 'success' => false, 'error' => 'That term was not found.' ];
+        }
+        // Two terms of one session may not overlap: the calendar would then give one date two meanings.
+        $clash = $wpdb->get_var( $wpdb->prepare(
+            "SELECT title FROM {$table} WHERE school_id = %d AND session_id = %d AND id <> %d AND starts_on IS NOT NULL AND ends_on IS NOT NULL AND starts_on <= %s AND ends_on >= %s LIMIT 1",
+            $school_id, $session_id, $term_id, $ends_on, $starts_on
+        ) );
+        if ( $clash ) {
+            return [ 'success' => false, 'error' => 'Those dates overlap ' . $clash . '. Terms cannot overlap.' ];
+        }
+        $wpdb->update( $table, [ 'starts_on' => $starts_on, 'ends_on' => $ends_on ], [ 'id' => $term_id, 'school_id' => $school_id ], [ '%s', '%s' ], [ '%d', '%d' ] );
+
+        return [ 'success' => true ];
+    }
+
     public function entries( int $school_id, int $session_id, string $from, string $to, array $viewer ): array {
         global $wpdb;
         $cal       = $this->calendar_for( $school_id, $session_id );

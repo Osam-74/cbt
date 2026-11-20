@@ -366,6 +366,14 @@ class PortalRouter {
         // password change and the no-access explanation, both of which must be
         // reachable by someone who has no school role at all.
         if ( $area === 'account' ) {
+            // The inbox has one address now, /portal/comms/ (the same page the menu opens). Links, emails and bookmarks made
+            // before that still point here, so send them on and keep whatever they carried (?open=12, ?p=2).
+            if ( $section === 'notifications' ) {
+                $keep = array_intersect_key( $_GET, array_flip( [ 'open', 'p' ] ) );
+                wp_safe_redirect( add_query_arg( array_map( 'rawurlencode', array_map( 'strval', $keep ) ), home_url( '/portal/comms/' ) ) );
+                exit;
+            }
+
             $allowed = [ 'password', 'no-access', 'notifications', 'login', 'settings' ];
 
             if ( ! in_array( $section, $allowed, true ) ) {

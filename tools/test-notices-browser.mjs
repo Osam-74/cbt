@@ -29,7 +29,7 @@ try {
   const after=await count(S.page);
   ok('the student\'s bell goes up by one', after===before+1, `before ${before}, after ${after}`);
   ok('the principal who made it is not told', (await count(pg))===(await (async()=>{return await count(pg)})()) && sql(`select count(*) from wp_educbt_notifications n join wp_users u on u.ID=n.user_id where u.user_login='DSS001.STF.007' and n.type='calendar_event' and n.title like '%BELL TEST%'`)==='0');
-  await S.page.goto(BASE+'/portal/account/notifications/'); await S.page.waitForTimeout(700);
+  await S.page.goto(BASE+'/portal/comms/'); await S.page.waitForTimeout(700);
   const txt=await S.page.locator('body').innerText();
   ok('the notifications page lists it by name', /BELL TEST inter-house/.test(txt));
   await S.page.locator('li',{hasText:'BELL TEST inter-house'}).first().locator('a:has-text("Open")').click(); await S.page.waitForLoadState('load'); await S.page.waitForTimeout(700);

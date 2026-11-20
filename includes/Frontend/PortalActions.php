@@ -1472,7 +1472,7 @@ class PortalActions {
                 \EduCBTPro\Services\NotificationService::ANNOUNCEMENT,
                 $labels[ $action ] . ': ' . (string) $row['title'],
                 sprintf( "%s responded to a notice.\n\n%s", $user->display_name, $note !== '' ? $note : '(no note)' ),
-                home_url( '/portal/account/notifications/' )
+                home_url( '/portal/comms/' )
             );
         }
 

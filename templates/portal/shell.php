@@ -252,7 +252,7 @@ $educbt_icon = static function ( string $key ) use ( $educbt_icon_paths ): strin
     <h1 class="educbt-topbar__title"><?php echo esc_html( $educbt_title ); ?></h1>
 
     <div class="educbt-topbar__right">
-        <a class="educbt-bell" href="<?php echo esc_url( home_url( '/portal/account/notifications/' ) ); ?>">
+        <a class="educbt-bell" href="<?php echo esc_url( home_url( '/portal/comms/' ) ); ?>" aria-label="<?php echo esc_attr( sprintf( 'Notifications, %d unread', (int) $unread ) ); ?>" title="Notifications">
             <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 22a2.1 2.1 0 0 0 2.1-2.1H9.9A2.1 2.1 0 0 0 12 22Zm6.3-6.3v-5.2c0-3.2-1.7-5.9-4.7-6.6v-.7a1.6 1.6 0 0 0-3.2 0v.7c-3 .7-4.7 3.4-4.7 6.6v5.2L3.6 17.8v1h16.8v-1Z"/></svg>
             <?php if ( $unread > 0 ) : ?><span class="educbt-bell__count"><?php echo esc_html( (string) min( 99, $unread ) ); ?></span><?php endif; ?>
         </a>
@@ -322,7 +322,7 @@ $educbt_icon = static function ( string $key ) use ( $educbt_icon_paths ): strin
                     <h2 style="margin:0">
                         <?php echo esc_html( sprintf( '%d unread notification%s', $unread, $unread === 1 ? '' : 's' ) ); ?>
                     </h2>
-                    <a class="educbt-btn" href="<?php echo esc_url( home_url( '/portal/account/notifications/' ) ); ?>">Open notifications</a>
+                    <a class="educbt-btn" href="<?php echo esc_url( home_url( '/portal/comms/' ) ); ?>">Open notifications</a>
                 </div>
                 <ul class="educbt-list" style="margin-top:10px">
                     <?php foreach ( $unread_preview as $note ) : ?>
@@ -334,7 +334,7 @@ $educbt_icon = static function ( string $key ) use ( $educbt_icon_paths ): strin
                                 </span>
                             </span>
                             <a class="educbt-btn" style="padding:4px 12px;font-size:12.5px"
-                               href="<?php echo esc_url( add_query_arg( 'open', absint( $note['id'] ), home_url( '/portal/account/notifications/' ) ) ); ?>">Open</a>
+                               href="<?php echo esc_url( add_query_arg( 'open', absint( $note['id'] ), home_url( '/portal/comms/' ) ) ); ?>">Open</a>
                         </li>
                     <?php endforeach; ?>
                 </ul>

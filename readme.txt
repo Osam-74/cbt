@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.35.0
+Stable tag: 3.35.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,13 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.35.1 =
+- Academic Calendar now fills in every date for you. From a term's resumption date to its closing date, each Monday to Friday shows as a regular school day and each Saturday and Sunday as a weekend. Dates outside a term show nothing. Nobody has to set up any date, and the shading follows the term dates whenever they change.
+- Change any date: select it and choose Public holiday, School holiday, Mid-term break, Special event or Other non-instructional day. The date is shaded and labelled in words as well as colour. "Restore default" puts a date back as it was. Special events show on the date but do not turn a school day into a non-school day.
+- Set when a term resumes and closes from the calendar page itself, above the calendar, together with the session and term pickers. These are the same dates School Settings uses, so there is nothing to keep in step. Two terms of one session cannot overlap, and a closing date before the resumption date is refused. Only the school office can change them.
+- Notifications now have one address. The bell and the Communications menu both open /portal/comms/. Old links, emails and bookmarks to /portal/account/notifications/ still work and are sent on to the new address.
+- Nothing is added to or removed from the database. Existing events, exams, terms and notifications are unchanged.
 
 = 3.35.0 =
 - Theory answered on paper: when a teacher sets theory questions they can tick "Students answer this theory on paper". Students then take the objective part on the computer and see the theory questions on screen to read, with no answer box and a clear note to write on paper. Typed theory answers are refused by the server for these papers.

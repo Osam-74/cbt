@@ -37,6 +37,23 @@ if ( 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? '' ) && $manage && $session_id )
     } elseif ( $act === 'delete' && $ok( 'educbt_cal_delete' ) ) {
         $r = $svc->delete_event( $school_id, absint( $post['event_id'] ?? 0 ) );
         if ( ! empty( $r['success'] ) ) { $notice = ! empty( $r['cancelled'] ) ? 'Event cancelled. It stays on the calendar, marked as cancelled.' : 'Draft removed.'; } else { $errors[] = (string) ( $r['error'] ?? 'Could not remove it.' ); }
+    } elseif ( $act === 'term_dates' && $ok( 'educbt_cal_term_dates' ) ) {
+        $r = $svc->save_term_dates( $school_id, $session_id, absint( $post['term_id'] ?? 0 ), (string) wp_unslash( $post['starts_on'] ?? '' ), (string) wp_unslash( $post['ends_on'] ?? '' ) );
+        if ( ! empty( $r['success'] ) ) { $notice = 'Term dates saved. The calendar and School Settings now show them.'; } else { $errors[] = (string) ( $r['error'] ?? 'Those dates could not be saved.' ); }
+    } elseif ( $act === 'mark_day' && $ok( 'educbt_cal_mark_day' ) ) {
+        // One click: lay a status over a single date. It is an ordinary event, so removing it brings the default back.
+        $cat  = sanitize_key( (string) ( $post['category'] ?? '' ) );
+        $day  = C::clean_date( (string) wp_unslash( $post['sel_date'] ?? '' ) );
+        $name = sanitize_text_field( (string) wp_unslash( $post['title'] ?? '' ) );
+        if ( ! in_array( $cat, C::OVERRIDES, true ) || $day === '' ) {
+            $errors[] = 'Choose a status for the date.';
+        } else {
+            $r = $svc->save_event( $school_id, $session_id, $user_id, 0, [
+                'title' => $name !== '' ? $name : ( C::CATEGORIES[ $cat ] ?? 'Event' ), 'category' => $cat, 'status' => 'scheduled',
+                'starts_on' => $day, 'ends_on' => $day, 'all_day' => 1, 'audience' => 'everyone', 'repeat_rule' => 'none',
+            ], true, '' );
+            if ( ! empty( $r['success'] ) ) { $notice = mysql2date( 'l j F', $day ) . ' is now marked as ' . strtolower( C::CATEGORIES[ $cat ] ) . '.'; } else { $errors = array_merge( $errors, (array) ( $r['errors'] ?? [ 'That could not be saved.' ] ) ); }
+        }
     } elseif ( $act === 'state' && $ok( 'educbt_cal_state' ) ) {
         $r = $svc->set_state( $school_id, $session_id, $user_id, sanitize_key( (string) ( $post['state'] ?? '' ) ) );
         if ( ! empty( $r['success'] ) ) { $notice = 'Calendar updated.'; $cal = $svc->calendar_for( $school_id, $session_id ); } else { $errors[] = (string) ( $r['error'] ?? 'Could not update.' ); }
@@ -57,6 +74,14 @@ $today   = gmdate( 'Y-m-d', (int) current_time( 'timestamp' ) );
 $prev    = $first->modify( '-1 month' )->format( 'Y-m' ); $next = $first->modify( '+1 month' )->format( 'Y-m' );
 $url     = static fn ( array $q ): string => esc_url( add_query_arg( $q, remove_query_arg( [ 'm', 'session', 'edit', 'd', 'add' ] ) ) );
 
+$terms_of_session = $session_id ? $svc->terms_for( $school_id, $session_id ) : [];
+// A date's override is an ordinary event in one of the non-instructional categories. A special event is shown as a chip but does not
+// turn a school day into a non-school day, so only these categories change how a date is shaded.
+$override_on = [];
+foreach ( $entries as $e ) {
+    if ( $e['kind'] !== 'event' || $e['status'] === 'cancelled' || ! in_array( $e['category'], C::NON_INSTRUCTIONAL, true ) ) { continue; }
+    for ( $d = max( $e['starts_on'], $grid_from ), $n = 0; $n < 62 && $d <= min( $e['ends_on'], $grid_to ); $n++, $d = gmdate( 'Y-m-d', strtotime( $d . ' UTC +1 day' ) ) ) { $override_on[ $d ] = $override_on[ $d ] ?? $e['category']; }
+}
 $by_day = [];
 foreach ( $entries as $e ) {
     $d = max( $e['starts_on'], $grid_from );
@@ -88,7 +113,7 @@ if ( $sel !== '' && $session_id ) {
 
 
 $educbt_title = 'Academic Calendar';
-$educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $cal, $sessions, $session_id, $ym, $y, $mo, $first, $lead, $days_in, $cells, $grid_from, $by_day, $in_month, $today, $prev, $next, $url, $edit, $ev, $classes, $sel, $sel_entries ): void {
+$educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $cal, $sessions, $session_id, $ym, $y, $mo, $first, $lead, $days_in, $cells, $grid_from, $by_day, $in_month, $today, $prev, $next, $url, $edit, $ev, $classes, $sel, $sel_entries, $terms_of_session, $override_on ): void {
     $cats = C::CATEGORIES;
     ?>
     <?php if ( $notice !== '' ) : ?><div class="educbt-card" role="status"><p><?php echo esc_html( $notice ); ?></p></div><?php endif; ?>
@@ -98,6 +123,42 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
         <div class="educbt-card"><p class="educbt-muted">No academic session has been set up yet.</p></div>
         <?php return; ?>
     <?php endif; ?>
+
+    <?php
+    $pick_term = absint( $_GET['term'] ?? $_POST['term_id'] ?? 0 );
+    $term_ids  = array_map( 'intval', array_column( $terms_of_session, 'id' ) );
+    if ( ! in_array( $pick_term, $term_ids, true ) ) {
+        $pick_term = 0;
+        foreach ( $terms_of_session as $t ) { if ( (int) $t['is_current'] === 1 ) { $pick_term = (int) $t['id']; } }
+        if ( ! $pick_term && $terms_of_session ) { $pick_term = (int) $terms_of_session[0]['id']; }
+    }
+    $term_row = [ 'starts_on' => '', 'ends_on' => '', 'title' => '' ];
+    foreach ( $terms_of_session as $t ) { if ( (int) $t['id'] === $pick_term ) { $term_row = $t; } }
+    ?>
+    <section class="educbt-card cal-noprint cal-termbar" id="cal-termbar">
+        <h3 style="margin:0 0 4px">Session and term dates</h3>
+        <p class="educbt-muted" style="margin:0 0 12px">Every weekday between a term's resumption and closing dates shows as a school day, and every weekend as a non-school day. <?php echo $manage ? 'Set the dates here. They are the same dates School Settings uses.' : ''; ?></p>
+        <form method="get" class="educbt-form cal-form cal-termpick">
+            <label><span>Session</span><select name="session" onchange="this.form.submit()">
+                <?php foreach ( $sessions as $s ) : ?><option value="<?php echo esc_attr( (string) $s['id'] ); ?>" <?php selected( (int) $s['id'], $session_id ); ?>><?php echo esc_html( (string) $s['title'] ); ?></option><?php endforeach; ?>
+            </select></label>
+            <label><span>Term</span><select name="term" onchange="this.form.submit()">
+                <?php foreach ( $terms_of_session as $t ) : ?><option value="<?php echo esc_attr( (string) $t['id'] ); ?>" <?php selected( (int) $t['id'], $pick_term ); ?>><?php echo esc_html( (string) $t['title'] ); ?></option><?php endforeach; ?>
+            </select></label>
+            <input type="hidden" name="m" value="<?php echo esc_attr( $ym ); ?>">
+        </form>
+        <?php if ( $manage && $pick_term ) : ?>
+        <form method="post" class="educbt-form cal-form cal-termdates">
+            <?php wp_nonce_field( 'educbt_cal_term_dates' ); ?>
+            <input type="hidden" name="cal_action" value="term_dates"><input type="hidden" name="term_id" value="<?php echo esc_attr( (string) $pick_term ); ?>">
+            <label><span>Resumption date</span><input type="date" name="starts_on" required value="<?php echo esc_attr( (string) ( $term_row['starts_on'] ?? '' ) ); ?>"></label>
+            <label><span>Closing date</span><input type="date" name="ends_on" required value="<?php echo esc_attr( (string) ( $term_row['ends_on'] ?? '' ) ); ?>"></label>
+            <div class="cal-termdates__go"><button class="educbt-btn educbt-btn--primary" type="submit">Save term dates</button></div>
+        </form>
+        <?php elseif ( $pick_term ) : ?>
+        <p style="margin:8px 0 0"><strong><?php echo esc_html( (string) $term_row['title'] ); ?>:</strong> resumes <?php echo esc_html( $term_row['starts_on'] ? mysql2date( 'D j M Y', (string) $term_row['starts_on'] ) : 'date not set' ); ?>, closes <?php echo esc_html( $term_row['ends_on'] ? mysql2date( 'D j M Y', (string) $term_row['ends_on'] ) : 'date not set' ); ?>.</p>
+        <?php endif; ?>
+    </section>
 
     <?php if ( $manage ) : ?>
     <section class="educbt-card cal-noprint">
@@ -126,11 +187,6 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
             <span class="cal-title"><?php echo esc_html( $first->format( 'F Y' ) ); ?></span>
             <a class="educbt-btn" href="<?php echo $url( [ 'm' => $next, 'session' => $session_id ] ); ?>">&rarr;</a>
             <a class="educbt-btn" href="<?php echo $url( [ 'session' => $session_id ] ); ?>">Today</a>
-            <?php if ( count( $sessions ) > 1 ) : ?>
-                <form method="get" style="margin-left:auto"><select name="session" class="educbt-input" onchange="this.form.submit()">
-                    <?php foreach ( $sessions as $s ) : ?><option value="<?php echo esc_attr( (string) $s['id'] ); ?>" <?php selected( (int) $s['id'], $session_id ); ?>><?php echo esc_html( (string) $s['title'] ); ?></option><?php endforeach; ?>
-                </select><input type="hidden" name="m" value="<?php echo esc_attr( $ym ); ?>"></form>
-            <?php endif; ?>
             <button class="educbt-btn" onclick="window.print()">Print</button>
         </div>
 
@@ -139,11 +195,17 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
             <?php for ( $i = 0; $i < $cells; $i++ ) :
                 $date = gmdate( 'Y-m-d', strtotime( $grid_from . ' UTC +' . $i . ' day' ) );
                 $out  = substr( $date, 0, 7 ) !== $ym;
-                $n_on = count( $by_day[ $date ] ?? [] ); ?>
-                <a class="cal-day <?php echo $out ? 'is-out' : ''; ?> <?php echo $date === $today ? 'is-today' : ''; ?> <?php echo $date === $sel ? 'is-selected' : ''; ?>"
+                $n_on = count( $by_day[ $date ] ?? [] );
+                $dflt = C::default_status( $date, $terms_of_session );
+                $ovr  = $override_on[ $date ] ?? '';
+                $look = $ovr !== '' ? 'off-' . $ovr : ( $dflt !== '' ? 'dflt-' . $dflt : '' ); ?>
+                <a class="cal-day <?php echo $out ? 'is-out' : ''; ?> <?php echo esc_attr( $look ); ?> <?php echo $date === $today ? 'is-today' : ''; ?> <?php echo $date === $sel ? 'is-selected' : ''; ?>"
                    href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id, 'd' => $date ] ); ?>#cal-day-panel" role="gridcell" data-date="<?php echo esc_attr( $date ); ?>"
                    aria-label="<?php echo esc_attr( mysql2date( 'l j F Y', $date ) . ( $n_on ? ', ' . $n_on . ' ' . ( $n_on === 1 ? 'entry' : 'entries' ) : '' ) ); ?>" <?php echo $date === $sel ? 'aria-current="date"' : ''; ?>>
                     <span class="cal-num"><?php echo esc_html( (string) (int) substr( $date, 8, 2 ) ); ?></span>
+                    <?php if ( $ovr !== '' ) : ?><span class="cal-state"><?php echo esc_html( $cats[ $ovr ] ?? '' ); ?></span>
+                    <?php elseif ( $dflt === 'weekend' ) : ?><span class="cal-state">Weekend</span>
+                    <?php elseif ( $dflt === 'school_day' ) : ?><span class="cal-state">School day</span><?php endif; ?>
                     <?php foreach ( array_slice( $by_day[ $date ] ?? [], 0, 3 ) as $e ) : ?>
                         <span class="cal-chip cat-<?php echo esc_attr( (string) $e['category'] ); ?> <?php echo $e['status'] === 'cancelled' ? 'is-cancelled' : ''; ?>" title="<?php echo esc_attr( (string) $e['title'] ); ?>"><?php echo esc_html( (string) $e['title'] ); ?></span>
                     <?php endforeach; ?>
@@ -151,6 +213,11 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
                 </a>
             <?php endfor; ?>
         </div>
+        <p class="cal-legend cal-noprint" aria-label="Key">
+            <span><i class="lg lg-school_day"></i>School day</span><span><i class="lg lg-weekend"></i>Weekend</span>
+            <span><i class="lg lg-public_holiday"></i>Public holiday</span><span><i class="lg lg-school_holiday"></i>School holiday</span>
+            <span><i class="lg lg-mid_term_break"></i>Mid-term break</span><span><i class="lg lg-non_instructional"></i>Other non-instructional</span>
+        </p>
         <p class="educbt-muted cal-noprint cal-hint"><?php echo $manage ? 'Select a date to see what is on it, change it, or add something to it.' : 'Select a date to see what is on it.'; ?></p>
 
         <?php if ( $sel !== '' ) :
@@ -162,6 +229,15 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
                 <h3><?php echo esc_html( $sel_nice ); ?></h3>
                 <a class="educbt-btn cal-noprint" href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id ] ); ?>">Close</a>
             </div>
+            <?php
+            $sel_default = C::default_status( $sel, $terms_of_session );
+            $sel_over    = [];
+            foreach ( $sel_entries as $e ) { if ( $e['kind'] === 'event' && $e['status'] !== 'cancelled' && in_array( $e['category'], C::NON_INSTRUCTIONAL, true ) ) { $sel_over[] = $e; } }
+            $sel_label = $sel_over ? ( $cats[ $sel_over[0]['category'] ] ?? '' ) : ( $sel_default === 'weekend' ? 'Weekend / non-academic day' : ( $sel_default === 'school_day' ? 'Regular academic day' : 'Outside any term' ) );
+            ?>
+            <p class="cal-daystate"><strong>This date:</strong> <span class="educbt-pill"><?php echo esc_html( $sel_label ); ?></span>
+                <?php if ( $sel_over ) : ?><span class="educbt-muted">Changed from <?php echo esc_html( $sel_default === 'weekend' ? 'weekend' : ( $sel_default === 'school_day' ? 'a regular academic day' : 'no default' ) ); ?>.</span>
+                <?php elseif ( $sel_default !== '' ) : ?><span class="educbt-muted">Set automatically from the term dates.</span><?php endif; ?></p>
             <?php if ( empty( $sel_entries ) ) : ?>
                 <p class="educbt-muted" style="margin:6px 0 0">Nothing is scheduled for this date.</p>
             <?php else : ?>
@@ -184,7 +260,7 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
                     <div class="cal-noprint" style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
                         <?php if ( ! $is_edit ) : ?><a class="educbt-btn" style="padding:4px 12px;font-size:12.5px" href="<?php echo $url( [ 'edit' => (int) $e['id'], 'm' => $ym, 'session' => $session_id, 'd' => $sel ] ); ?>#cal-form">Edit</a><?php endif; ?>
                         <form method="post"><?php wp_nonce_field( 'educbt_cal_delete' ); ?><input type="hidden" name="cal_action" value="delete"><input type="hidden" name="sel_date" value="<?php echo esc_attr( $sel ); ?>"><input type="hidden" name="event_id" value="<?php echo esc_attr( (string) $e['id'] ); ?>">
-                            <button class="educbt-btn" style="padding:4px 12px;font-size:12.5px;color:#c44;border-color:#e0c4c4" onclick="return confirm('Remove this event? A scheduled event is cancelled and kept on the calendar.')">Cancel event</button></form>
+                            <button class="educbt-btn" style="padding:4px 12px;font-size:12.5px;color:#c44;border-color:#e0c4c4" onclick="return confirm('Remove this event? A scheduled event is cancelled and kept on the calendar.')"><?php echo in_array( $e['category'], C::NON_INSTRUCTIONAL, true ) ? 'Restore default' : 'Cancel event'; ?></button></form>
                     </div>
                     <?php elseif ( $manage && $e['kind'] !== 'event' ) : ?>
                         <div class="educbt-muted cal-noprint" style="font-size:12px;margin-top:6px">Kept up to date from <?php echo $e['kind'] === 'exam' ? 'the exam timetable' : 'the term dates'; ?>.</div>
@@ -195,6 +271,16 @@ $educbt_body  = static function () use ( $notice, $errors, $warnings, $manage, $
             <?php endif; ?>
 
             <?php if ( $manage ) : ?>
+            <form method="post" class="educbt-form cal-form cal-markday cal-noprint">
+                <?php wp_nonce_field( 'educbt_cal_mark_day' ); ?>
+                <input type="hidden" name="cal_action" value="mark_day"><input type="hidden" name="sel_date" value="<?php echo esc_attr( $sel ); ?>">
+                <label><span>Change this date to</span><select name="category" required>
+                    <option value="">Choose a status</option>
+                    <?php foreach ( [ 'public_holiday', 'school_holiday', 'mid_term_break', 'school_event', 'non_instructional' ] as $k ) : ?><option value="<?php echo esc_attr( $k ); ?>"><?php echo esc_html( $cats[ $k ] ?? $k ); ?></option><?php endforeach; ?>
+                </select></label>
+                <label><span>Name (optional)</span><input type="text" name="title" maxlength="191" placeholder="e.g. Independence Day"></label>
+                <div class="cal-termdates__go"><button class="educbt-btn educbt-btn--primary" type="submit">Apply</button></div>
+            </form>
             <div id="cal-form" class="cal-noprint cal-formwrap">
                 <?php if ( ! $form_open ) : ?>
                     <a class="educbt-btn educbt-btn--primary" href="<?php echo $url( [ 'm' => $ym, 'session' => $session_id, 'd' => $sel, 'add' => 1 ] ); ?>#cal-form">Add an event on this date</a>

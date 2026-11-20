@@ -91,10 +91,10 @@ class NotificationService {
             self::EXAM_STARTING      => '/portal/student/',
             self::SCORE_SUBMITTED    => '/portal/exams/questions/',
             self::PROMOTION_APPROVED => '/portal/student/',
-            self::MESSAGE_RECEIVED   => '/portal/account/notifications/',
+            self::MESSAGE_RECEIVED   => '/portal/comms/',
             self::CALENDAR_EVENT     => '/portal/calendar/',
             self::TIMETABLE_PUBLISHED => '/portal/calendar/timetable/',
-            self::ANNOUNCEMENT       => '/portal/account/notifications/',
+            self::ANNOUNCEMENT       => '/portal/comms/',
             self::EXAM_PREP_OPENED    => '/portal/exams/questions/',
             self::QUESTION_SUBMITTED  => '/portal/exams/questions/',
             self::QUESTION_WITHDRAWN => '/portal/exams/questions/',
@@ -102,7 +102,7 @@ class NotificationService {
             self::RESULT_APPROVED     => '/portal/teacher/results/',
         ];
 
-        return home_url( $map[ $type ] ?? '/portal/account/notifications/' );
+        return home_url( $map[ $type ] ?? '/portal/comms/' );
     }
 
     public function notify( int $school_id, int $user_id, string $type, string $title, string $body = '', string $link = '', array $payload = [] ): int {
