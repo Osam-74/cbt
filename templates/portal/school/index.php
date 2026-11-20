@@ -104,7 +104,9 @@ foreach ( $_edu_session_ids as $_sid ) {
     }, $_t_rows );
 }
 
-$educbt_body = static function () use ( $counts, $session, $term, $pipeline, $activity, $flash, $activity_page, $activity_pages, $all_sessions, $all_terms, $educbt_dash_title, $_edu_all_terms_map ): void {
+$pop_classes = ( new \EduCBTPro\Services\PopulationService() )->by_class( $school_id );
+
+$educbt_body = static function () use ( $pop_classes, $counts, $session, $term, $pipeline, $activity, $flash, $activity_page, $activity_pages, $all_sessions, $all_terms, $educbt_dash_title, $_edu_all_terms_map ): void {
     require EDUCBT_PRO_PATH . 'templates/portal/partials/flash.php';
     ?>
     <style>
@@ -572,6 +574,16 @@ $educbt_body = static function () use ( $counts, $session, $term, $pipeline, $ac
                     <div class="edu-stat-value" style="font-size:18px"><?php echo esc_html( $session['title'] ?? '—' ); ?></div>
                     <div class="edu-stat-label"><?php echo esc_html( $term['title'] ?? 'No active term' ); ?></div>
                 </div>
+            </div>
+        </div>
+
+        <!-- Student population by class and gender -->
+        <div class="edu-card" style="margin-bottom:20px">
+            <div class="edu-card-header"><h2 class="edu-card-title">Student population by class</h2></div>
+            <div class="edu-card-body" style="padding:14px 18px 18px">
+                <?php if ( $pop_classes ) : require EDUCBT_PRO_PATH . 'templates/portal/partials/population-chart.php'; else : ?>
+                    <p style="margin:0;color:#69766c">No students are enrolled in the current session yet.</p>
+                <?php endif; ?>
             </div>
         </div>
 
