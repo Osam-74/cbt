@@ -33,6 +33,7 @@
         submitted: false,
         pending: 0,
         isFullscreen: false,
+        theoryOnPaper: false,    // theory is read only here and answered on paper
         theoryMin: (typeof cfg.theoryMin === "number" ? cfg.theoryMin : 4) // minimum theory questions the student must answer
     };
 
@@ -323,7 +324,10 @@
             b.type = 'button';
             var done, partial;
             var locked = false;
-            if (state.mode === 'theory') {
+            if (state.mode === 'theory' && state.theoryOnPaper) {
+                done = false;
+                partial = 0;
+            } else if (state.mode === 'theory') {
                 locked = isTheoryLocked(q);
                 if (q.children && q.children.length > 0) {
                     done = theoryGroupAnswered(q);
@@ -344,13 +348,15 @@
                 b.title = 'Clear a question to free a slot, then attempt this one.';
             }
             b.textContent = String(i + 1);
-            b.setAttribute('aria-label', 'Question ' + (i + 1) + (done ? ', answered' : ', not answered'));
+            b.setAttribute('aria-label', 'Question ' + (i + 1) + ((state.mode === 'theory' && state.theoryOnPaper) ? ', answer on paper' : (done ? ', answered' : ', not answered')));
             b.onclick = function () { go(i); };
             el.grid.appendChild(b);
         });
 
         // Progress text
-        if (state.mode === 'theory') {
+        if (state.mode === 'theory' && state.theoryOnPaper) {
+            el.progress.textContent = total + ' theory question' + (total === 1 ? '' : 's') + ' to answer on paper';
+        } else if (state.mode === 'theory') {
             var attempted = theoryAttemptedCount();
             var answered = theoryAnsweredCount();
             var minNote = state.theoryMin > 0 ? ' (' + attempted + '/' + state.theoryMin + ' slots used)' : '';
@@ -538,8 +544,60 @@
         el.options.appendChild(wrap);
     }
 
+    /* Theory that is answered on paper. The question (and any sub-parts) is shown to read, with
+       its marks, and no answer box exists at all: there is nothing to type into and nothing to lose. */
+    function renderTheoryReadOnly(q) {
+        var note = document.createElement('div');
+        note.className = 'exam-paper-note';
+        note.setAttribute('role', 'note');
+        note.textContent = 'Answer this section on paper. Your teacher will mark it. Nothing is typed here.';
+        el.options.appendChild(note);
+
+        function addPart(label, text, image, marks) {
+            var wrap = document.createElement('div');
+            wrap.className = 'exam-theory-part exam-theory-part--readonly';
+            if (label) {
+                var h = document.createElement('h4');
+                h.className = 'exam-theory-part__label';
+                h.textContent = label;
+                wrap.appendChild(h);
+            }
+            if (text) {
+                var t = document.createElement('div');
+                t.className = 'exam-theory-part__text';
+                t.innerHTML = text;
+                wrap.appendChild(t);
+            }
+            if (image) {
+                var im = document.createElement('img');
+                im.src = image;
+                im.className = 'exam-image';
+                im.style.maxWidth = '100%';
+                wrap.appendChild(im);
+            }
+            if (marks) {
+                var m = document.createElement('span');
+                m.className = 'educbt-muted';
+                m.style.cssText = 'font-size:12px;display:block';
+                m.textContent = '[' + marks + ' mark' + (marks === 1 ? '' : 's') + ']';
+                wrap.appendChild(m);
+            }
+            el.options.appendChild(wrap);
+        }
+
+        // The parent's own text is already shown above the options; only its parts are listed here.
+        (q.children || []).forEach(function (child, ci) {
+            addPart(child.label || String.fromCharCode(97 + ci), child.text, child.image, child.marks);
+        });
+    }
+
     function renderTheoryQuestion(q) {
         var locked = isTheoryLocked(q);
+        if (state.theoryOnPaper) {
+            renderTheoryReadOnly(q);
+            return;
+        }
+
 
         // An essay section is a CHOICE, not a list of questions to work through.
         // WAEC sets five topics and the candidate answers one. Presenting them as
@@ -774,7 +832,7 @@
         var objUnanswered = state.objectiveQuestions.length - state.objectiveQuestions.filter(hasAnswer).length;
         var theoryAnswered = theoryAnsweredCount();
         var theoryTotal = state.theoryQuestions.length;
-        var theoryShort = state.theoryMin > 0 && theoryAnswered < state.theoryMin && theoryTotal > 0;
+        var theoryShort = !state.theoryOnPaper && state.theoryMin > 0 && theoryAnswered < state.theoryMin && theoryTotal > 0;
 
         if (reason === 'manual' && submitRetries === 0) {
             var warnings = [];
@@ -950,6 +1008,7 @@
         state.questions = data.questions || [];
         state.passages = data.passages || {};
         state.answers = {};
+        state.theoryOnPaper = !!data.theory_on_paper;
 
         Object.keys(data.answers || {}).forEach(function (qid) {
             state.answers[parseInt(qid, 10)] = data.answers[qid];

@@ -79,6 +79,17 @@ $completed_exams = (array) $wpdb->get_results(
     ARRAY_A
 );
 
+// Theory answered on paper: the students typed nothing, so give each of them a blank row per theory part to record the
+// teacher's mark against. Only the subject teacher marks, so this runs only for them, and it is safe to repeat.
+$on_paper = false;
+if ( $paper_id > 0 ) {
+    $on_paper = $theory->is_on_paper( $school_id, $paper_id );
+
+    if ( $on_paper && ! $is_wide ) {
+        $theory->ensure_paper_rows( $school_id, $paper_id );
+    }
+}
+
 // Per-paper marking queue (only if a specific paper is selected AND user has marking rights)
 $queue    = ( $paper_id > 0 && ! $is_wide ) ? $theory->marking_queue_by_student( $school_id, $paper_id ) : [];
 $progress = $paper_id > 0 ? $theory->marking_progress( $school_id, $paper_id ) : null;
@@ -288,7 +299,7 @@ if ( $is_wide ) {
 
 $educbt_title = $is_wide ? 'Marking Status' : 'Marking';
 
-$educbt_body = static function () use ( $flash, $pending, $completed_exams, $queue, $progress, $paper_id, $is_wide, $staff_marking, $assessment_progress, $waec_info ): void {
+$educbt_body = static function () use ( $flash, $pending, $completed_exams, $queue, $progress, $paper_id, $is_wide, $staff_marking, $assessment_progress, $waec_info, $on_paper ): void {
     require EDUCBT_PRO_PATH . 'templates/portal/partials/flash.php';
     ?>
 
@@ -318,6 +329,16 @@ $educbt_body = static function () use ( $flash, $pending, $completed_exams, $que
     <?php endif; ?>
 
     <?php if ( $paper_id > 0 && ! empty( $queue ) && ! $is_wide ) : ?>
+    <?php if ( $on_paper ) : ?>
+    <section class="educbt-card" style="padding:12px 16px;border-left:4px solid var(--edu-primary,#3b82f6)">
+        <p style="margin:0;font-size:.88rem">
+            <strong>Answered on paper.</strong>
+            Students read the theory questions on screen and wrote their answers on paper, so there is nothing typed to read here.
+            Mark the scripts by hand, then enter each student's mark against the question. The objective part has already been
+            marked by the system, and your theory marks are added to it.
+        </p>
+    </section>
+    <?php endif; ?>
     <?php if ( $waec_info ) : ?>
     <section class="educbt-card" style="padding:12px 16px">
         <p style="margin:0;font-size:.85rem">
@@ -330,11 +351,16 @@ $educbt_body = static function () use ( $flash, $pending, $completed_exams, $que
     </section>
     <?php endif; ?>
     <section class="educbt-card">
-        <h2>Student submissions — mark one student at a time</h2>
+        <h2><?php echo $on_paper ? 'Enter theory marks — one student at a time' : 'Student submissions — mark one student at a time'; ?></h2>
         <p class="educbt-muted" style="margin-bottom:16px">
+            <?php if ( $on_paper ) : ?>
+            Click "Enter marks" for a student, type the mark you gave each question on their paper script, then save before
+            moving to the next student. You can come back and change any mark later.
+            <?php else : ?>
             Click "View submission" to reveal a student's written answers. Mark all their
             questions, then save before moving to the next student. You can come back and
             change any mark later.
+            <?php endif; ?>
         </p>
 
         <table class="educbt-table" id="educbt-marking-students">
@@ -398,7 +424,7 @@ $educbt_body = static function () use ( $flash, $pending, $completed_exams, $que
                         <button type="button" class="educbt-btn educbt-btn--primary educbt-toggle-marking"
                                 data-target="<?php echo esc_attr( $panel_id ); ?>"
                                 data-row="<?php echo esc_attr( $row_id ); ?>">
-                            View submission
+                            <?php echo $on_paper ? 'Enter marks' : 'View submission'; ?>
                         </button>
                     </td>
                 </tr>
@@ -440,6 +466,7 @@ $educbt_body = static function () use ( $flash, $pending, $completed_exams, $que
                                                 </details>
                                             <?php endif; ?>
 
+                                            <?php if ( ! $on_paper ) : ?>
                                             <div class="educbt-marking-answer-text">
                                                 <?php if ( trim( (string) $answer['answer_text'] ) === '' ) : ?>
                                                     <p class="educbt-muted"><em>No answer written.</em></p>
@@ -447,6 +474,7 @@ $educbt_body = static function () use ( $flash, $pending, $completed_exams, $que
                                                     <div style="white-space:pre-wrap"><?php echo esc_html( (string) $answer['answer_text'] ); ?></div>
                                                 <?php endif; ?>
                                             </div>
+                                            <?php endif; ?>
 
                                             <div class="educbt-marking-score-row">
                                                 <label class="educbt-marking-score-label">Marks</label>
@@ -481,18 +509,20 @@ $educbt_body = static function () use ( $flash, $pending, $completed_exams, $que
 
     <script>
     (function() {
+        var openLabel = <?php echo wp_json_encode( $on_paper ? 'Hide marks' : 'Hide submission' ); ?>;
+        var closedLabel = <?php echo wp_json_encode( $on_paper ? 'Enter marks' : 'View submission' ); ?>;
         document.querySelectorAll('.educbt-toggle-marking').forEach(function(btn) {
             btn.addEventListener('click', function() {
                 var panelId = btn.getAttribute('data-target');
                 var wrapper = document.getElementById(panelId + '-wrapper');
                 if (wrapper.style.display === 'none') {
                     wrapper.style.display = '';
-                    btn.textContent = 'Hide submission';
+                    btn.textContent = openLabel;
                     btn.classList.add('educbt-btn--secondary');
                     btn.classList.remove('educbt-btn--primary');
                 } else {
                     wrapper.style.display = 'none';
-                    btn.textContent = 'View submission';
+                    btn.textContent = closedLabel;
                     btn.classList.add('educbt-btn--primary');
                     btn.classList.remove('educbt-btn--secondary');
                 }

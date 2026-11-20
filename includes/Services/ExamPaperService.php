@@ -617,6 +617,12 @@ class ExamPaperService {
         $update_data = [ 'total_marks' => $marks, 'question_count' => $actual_question_count, 'status' => 'scheduled' ];
         $update_fmt  = [ '%f', '%d', '%s' ];
 
+        // Theory answered on paper. Decided from the sets the theory questions belong to, and only when EVERY attached
+        // theory question comes from an on-paper set: a paper that mixed the two would otherwise hide the answer boxes
+        // for questions the student is expected to type.
+        $update_data['theory_on_paper'] = $this->theory_is_on_paper( $school_id, array_map( static fn( $q ) => absint( $q['id'] ), $theory_eligible ) ) ? 1 : 0;
+        $update_fmt[]                   = '%d';
+
         if ( $objective_per_student_stored <= 0 && $per_student_objective > 0 ) {
             $update_data['objective_per_student'] = $per_student_objective;
             $update_fmt[] = '%d';
@@ -639,6 +645,39 @@ class ExamPaperService {
             // Passages that will reach students with fewer questions than the teacher wrote, and why. Empty when none.
             'warnings'  => $this->passage_warnings( $school_id, $subject_id, $pool_objective, $per_student_objective ),
         ];
+    }
+
+    /**
+     * Whether every one of these theory questions belongs to a set the teacher marked as answered on paper.
+     *
+     * An empty list is not "on paper": a paper with no theory has nothing to hide.
+     *
+     * @param array<int,int> $question_ids Parent-level theory question ids attached to the paper.
+     */
+    public function theory_is_on_paper( int $school_id, array $question_ids ): bool {
+        global $wpdb;
+
+        $question_ids = array_values( array_filter( array_map( 'absint', $question_ids ) ) );
+
+        if ( ! $question_ids ) {
+            return false;
+        }
+
+        $questions = $wpdb->prefix . 'educbt_questions';
+        $sets      = Schema::table( 'question_sets' );
+        $in        = implode( ',', $question_ids );
+
+        // Every attached question must sit in an on-paper set. A question in no set, or in an ordinary set, fails it.
+        $not_on_paper = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT COUNT(*) FROM {$questions} q
+                 LEFT JOIN {$sets} qs ON qs.id = q.question_set_id AND qs.school_id = %d
+                 WHERE q.id IN ({$in}) AND ( qs.id IS NULL OR qs.theory_on_paper = 0 )",
+                $school_id
+            )
+        );
+
+        return $not_on_paper === 0;
     }
 
     /**

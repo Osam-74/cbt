@@ -119,7 +119,7 @@ class QuestionSetService {
     /**
      * Create a new Question Set.
      */
-    public function create_set( int $school_id, int $session_id, int $term_id, int $subject_id, int $level_id, int $department_id, string $exam_type, int $teacher_id, float $default_marks = 1.00, string $delivery_mode = 'cbt', bool $waec_mode = false, int $series_id = 0 ): array {
+    public function create_set( int $school_id, int $session_id, int $term_id, int $subject_id, int $level_id, int $department_id, string $exam_type, int $teacher_id, float $default_marks = 1.00, string $delivery_mode = 'cbt', bool $waec_mode = false, int $series_id = 0, bool $theory_on_paper = false ): array {
         global $wpdb;
 
         $table = Schema::table( 'question_sets' );
@@ -151,6 +151,8 @@ class QuestionSetService {
                 'exam_type'     => $exam_type,
                 'delivery_mode' => $delivery_mode,
                 'waec_mode'     => $waec_mode ? 1 : 0,
+                // Only a theory set can be answered on paper; an objective set is always on the computer.
+                'theory_on_paper' => ( $theory_on_paper && $exam_type === 'theory' ) ? 1 : 0,
                 // Which series this belongs to: a CA window, or null for the term's examination.
                 'series_id'     => $series_id ?: null,
                 'teacher_id'    => $teacher_id,
@@ -1395,6 +1397,37 @@ class QuestionSetService {
     }
 
     /**
+     * Whether a theory set is answered on paper (the objective part is still taken on the computer).
+     *
+     * Only a theory set can carry the flag, and, like the delivery mode, it can only change while the set is still with
+     * its teacher: once handed in it describes work already submitted and is left alone.
+     */
+    public function set_theory_on_paper( int $school_id, int $set_id, bool $on_paper ): bool {
+        global $wpdb;
+
+        $table = Schema::table( 'question_sets' );
+
+        $set = $wpdb->get_row(
+            $wpdb->prepare( "SELECT exam_type, status FROM {$table} WHERE id = %d AND school_id = %d", $set_id, $school_id ),
+            ARRAY_A
+        );
+
+        if ( ! $set || (string) $set['exam_type'] !== 'theory' || ! $this->is_editable_status( (string) $set['status'] ) ) {
+            return false;
+        }
+
+        $updated = $wpdb->update(
+            $table,
+            [ 'theory_on_paper' => $on_paper ? 1 : 0 ],
+            [ 'id' => $set_id, 'school_id' => $school_id ],
+            [ '%d' ],
+            [ '%d', '%d' ]
+        );
+
+        return $updated !== false;
+    }
+
+    /**
      * Public wrapper for is_editable() — callers outside this class (e.g. the
      * REST controller deciding whether a forced delivery mode may still patch
      * an existing set) need the same rule without duplicating it.
@@ -1655,6 +1688,7 @@ class QuestionSetService {
             'exam_type'       => (string) $row['exam_type'],
             'delivery_mode'   => (string) ( $row['delivery_mode'] ?? 'cbt' ),
             'waec_mode'       => (int) ( $row['waec_mode'] ?? 0 ),
+            'theory_on_paper' => (int) ( $row['theory_on_paper'] ?? 0 ),
             'series_id'       => absint( $row['series_id'] ?? 0 ),
             'teacher_id'      => absint( $row['teacher_id'] ),
             'default_marks'   => (float) $row['default_marks'],

@@ -492,6 +492,7 @@ class QuestionController {
         if ( $set ) {
             $set['delivery_mode'] = (string) ( $set['delivery_mode'] ?? 'cbt' );
             $set['waec_mode']     = (int) ( $set['waec_mode'] ?? 0 );
+            $set['theory_on_paper'] = (int) ( $set['theory_on_paper'] ?? 0 );
 
             // When a set is in WAEC mode the client needs the paper blueprint, not
             // just a flag — which sections exist, how many items each needs, and how
@@ -547,6 +548,8 @@ class QuestionController {
             $delivery_mode = 'cbt';
         }
         $waec_mode = (bool) ( $request->get_param( 'waec_mode' ) ?? false );
+        // A theory set the students answer on paper: shown read only on screen, marks entered by the teacher.
+        $theory_on_paper = $exam_type === 'theory' && (bool) ( $request->get_param( 'theory_on_paper' ) ?? false );
 
         // Same resolution as the GET: level + department identify the set, class_id
         // is accepted and resolved so older links keep working.
@@ -647,7 +650,7 @@ class QuestionController {
         $set = $service->find_set( $school_id, $session_id, $term_id, $subject_id, $level_id, $department_id, $exam_type, 0, $series_id, $waec_mode );
 
         if ( ! $set ) {
-            $result = $service->create_set( $school_id, $session_id, $term_id, $subject_id, $level_id, $department_id, $exam_type, (int) $actor['id'], $marks, $delivery_mode, $waec_mode, $series_id );
+            $result = $service->create_set( $school_id, $session_id, $term_id, $subject_id, $level_id, $department_id, $exam_type, (int) $actor['id'], $marks, $delivery_mode, $waec_mode, $series_id, $theory_on_paper );
             if ( empty( $result['id'] ) ) {
                 return new \WP_Error( 'educbt_create_failed', 'Could not create question set.', [ 'status' => 400 ] );
             }
@@ -681,6 +684,16 @@ class QuestionController {
                 $needs_reload = true;
             }
 
+            // The on-paper choice behaves like the delivery mode: adjustable until the set is handed in. Only a
+            // request that actually carries the field changes it, so an older client that never sends it cannot
+            // switch a set back by accident.
+            if ( $exam_type === 'theory' && $request->get_param( 'theory_on_paper' ) !== null
+                && (int) ( $set['theory_on_paper'] ?? 0 ) !== ( $theory_on_paper ? 1 : 0 )
+                && $service->set_theory_on_paper( $school_id, absint( $set['id'] ), $theory_on_paper )
+            ) {
+                $needs_reload = true;
+            }
+
             if ( $needs_reload ) {
                 $set = $service->find_set( $school_id, $session_id, $term_id, $subject_id, $level_id, $department_id, $exam_type, 0, $series_id, $waec_mode );
             }
@@ -690,6 +703,7 @@ class QuestionController {
         if ( $set ) {
             $set['delivery_mode'] = (string) ( $set['delivery_mode'] ?? 'cbt' );
             $set['waec_mode']     = (int) ( $set['waec_mode'] ?? 0 );
+            $set['theory_on_paper'] = (int) ( $set['theory_on_paper'] ?? 0 );
         }
 
         return [

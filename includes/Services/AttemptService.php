@@ -316,7 +316,7 @@ class AttemptService {
         $attempt = $this->get( $school_id, $attempt_id );
 
         if ( ! $attempt ) {
-            return [ 'questions' => [], 'passages' => [], 'answers' => [], 'timer' => [] ];
+            return [ 'questions' => [], 'passages' => [], 'answers' => [], 'timer' => [], 'theory_on_paper' => false ];
         }
 
         $paper = $this->paper( $school_id, absint( $attempt['paper_id'] ) );
@@ -324,7 +324,8 @@ class AttemptService {
         $order = is_array( $order ) ? array_map( 'absint', $order ) : [];
 
         if ( empty( $order ) ) {
-            return [ 'questions' => [], 'passages' => [], 'answers' => [], 'timer' => [] ];
+            // Still say whether theory is on paper, so the exam screen never has to guess.
+            return [ 'questions' => [], 'passages' => [], 'answers' => [], 'timer' => [], 'theory_on_paper' => ! empty( $paper['theory_on_paper'] ) ];
         }
 
         $placeholders = implode( ',', array_fill( 0, count( $order ), '%d' ) );
@@ -445,6 +446,8 @@ class AttemptService {
             'answers'   => $this->saved_answers( $school_id, $attempt_id ),
             'timer'     => $this->clock->client_payload( $this->clock_shape( $attempt, $paper ), $paper ),
             'allow_review' => ! empty( $paper['allow_review'] ),
+            // Theory is read only on screen and answered on paper; the teacher records those marks.
+            'theory_on_paper' => ! empty( $paper['theory_on_paper'] ),
         ];
     }
 

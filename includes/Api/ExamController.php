@@ -393,6 +393,7 @@ class ExamController {
             'passages'      => $payload['passages'],
             'answers'       => $payload['answers'],
             'timer'         => $payload['timer'],
+            'theory_on_paper' => ! empty( $payload['theory_on_paper'] ),
         ];
     }
 
@@ -440,6 +441,20 @@ class ExamController {
 
             if ( ! empty( $clock['expired'] ) ) {
                 return [ 'saved' => false, 'reason' => 'time_expired' ];
+            }
+
+            // A paper whose theory is answered on paper takes no typed theory answers at all. Hiding the box on screen is
+            // not enough: the request is refused here so nothing can be written to those rows from the browser.
+            global $wpdb;
+            $on_paper = (int) $wpdb->get_var(
+                $wpdb->prepare(
+                    'SELECT theory_on_paper FROM ' . \EduCBTPro\Core\Schema::table( 'exam_papers' ) . ' WHERE id = %d AND school_id = %d',
+                    absint( $attempt['paper_id'] ),
+                    $school_id
+                )
+            );
+            if ( $on_paper === 1 ) {
+                return [ 'saved' => false, 'reason' => 'theory_on_paper' ];
             }
 
             $question_id = absint( $request->get_param( 'question_id' ) );

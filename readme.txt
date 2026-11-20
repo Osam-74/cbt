@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.34.0
+Stable tag: 3.35.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,12 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.35.0 =
+- Theory answered on paper: when a teacher sets theory questions they can tick "Students answer this theory on paper". Students then take the objective part on the computer and see the theory questions on screen to read, with no answer box and a clear note to write on paper. Typed theory answers are refused by the server for these papers.
+- The subject teacher marks the paper scripts by hand and types one mark per question part into the marking page, which now says "Enter marks" for these papers. Marks cannot go above each part's maximum, an empty box means "not marked yet" (different from a zero), and the objective marks plus the theory marks make the student's total. The paper appears in "Papers awaiting marking" on its own once students have submitted.
+- The choice is made while the questions are still a draft and locks when they are handed in. A paper counts as "on paper" only when all of its theory comes from on-paper question sets, so a paper that mixes typed and paper theory still lets students type.
+- Existing question sets and papers are not changed: the update adds one column (default off) to two tables and touches no existing row, so every school behaves exactly as before until a teacher ticks the box.
 
 = 3.34.0 =
 - Academic Calendar: click any date to see what is on it and, for the school office, add or edit an event right there. The event form now looks like the rest of the site, and classes and staff are chosen by tapping names that appear as pills.

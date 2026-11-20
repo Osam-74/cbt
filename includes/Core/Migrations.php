@@ -657,6 +657,22 @@ class Migrations {
                 $wpdb->query( "ALTER TABLE {$papers} ADD COLUMN waec_mode tinyint(1) NOT NULL DEFAULT 0 AFTER is_practice" );
             }
         } );
+
+        // 13.0.0 (plugin 3.35.0) — Theory can be answered on paper while the objective part is taken on the computer.
+        //
+        // One column is added to each of two tables, only when missing, defaulting to 0 so every question set and every paper
+        // that already exists behaves exactly as before. A question set with the flag on has its theory questions shown read
+        // only on screen (no answer boxes) and the subject teacher records the theory marks afterwards. Nothing is read,
+        // changed or removed.
+        $manager->register( '13.0.0', static function ( $wpdb ): void {
+            foreach ( [ 'exam_papers' => 'waec_mode', 'question_sets' => 'waec_mode' ] as $name => $after ) {
+                $table = \EduCBTPro\Core\Schema::table( $name );
+
+                if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$table} LIKE 'theory_on_paper'" ) ) ) {
+                    $wpdb->query( "ALTER TABLE {$table} ADD COLUMN theory_on_paper tinyint(1) NOT NULL DEFAULT 0 AFTER {$after}" );
+                }
+            }
+        } );
     }
 
 }

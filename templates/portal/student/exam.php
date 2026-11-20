@@ -325,6 +325,14 @@ label[for="exam-code"]{font-size:13px;font-weight:600;color:var(--forest-dark);d
     color:var(--forest-dark);margin-bottom:8px;
 }
 .exam-theory-part__text{line-height:1.6;margin-bottom:10px;color:var(--ink);}
+/* Theory that is answered on paper: shown to read, with nothing to type into. */
+.exam-paper-note{
+    display:flex;align-items:center;gap:10px;margin:0 0 14px;padding:12px 16px;
+    border:1.5px solid var(--forest);border-radius:var(--radius-md);
+    background:var(--lemon-soft);color:var(--forest-dark);font-weight:600;font-size:14px;line-height:1.45;
+}
+.exam-paper-note::before{content:'\270E';font-size:18px;line-height:1;}
+.exam-theory-part--readonly{background:var(--white);}
 .exam-grid__cell.is-partial{
     background:var(--lemon-soft);border-color:var(--lemon-deep);color:var(--forest-dark);
 }

@@ -65,6 +65,79 @@ class TheoryService {
     }
 
     /**
+     * Whether this paper's theory is answered on paper (read only on screen, marks typed in by the teacher).
+     */
+    public function is_on_paper( int $school_id, int $paper_id ): bool {
+        global $wpdb;
+
+        return (int) $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT theory_on_paper FROM ' . Schema::table( 'exam_papers' ) . ' WHERE id = %d AND school_id = %d',
+                $paper_id,
+                $school_id
+            )
+        ) === 1;
+    }
+
+    /**
+     * Give every student who sat an on-paper paper one blank, unmarked row per theory part, so the teacher has something
+     * to record a mark against.
+     *
+     * A student answering on screen creates these rows by typing. A student answering on paper types nothing, so the
+     * rows are created here instead, and everything after that (mark limits, totalling, the result) is the ordinary
+     * marking path, unchanged. A "part" is a sub-question (1a, 1b) where a question has them, otherwise the question
+     * itself, because that is the unit a mark belongs to.
+     *
+     * Safe to call as often as you like: INSERT IGNORE against the (attempt, question) unique key means a row that
+     * already exists, marked or not, is never touched.
+     *
+     * @return int rows created
+     */
+    public function ensure_paper_rows( int $school_id, int $paper_id ): int {
+        global $wpdb;
+
+        if ( ! $this->is_on_paper( $school_id, $paper_id ) ) {
+            return 0;
+        }
+
+        $answers   = Schema::table( 'attempt_answers' );
+        $attempts  = Schema::table( 'attempts' );
+        $paper_q   = Schema::table( 'paper_questions' );
+        $questions = $wpdb->prefix . 'educbt_questions';
+
+        // The markable units: a child part where a theory question has parts, otherwise the question itself.
+        $wpdb->query(
+            $wpdb->prepare(
+                "INSERT IGNORE INTO {$answers} (school_id, attempt_id, question_id, option_id, answer_text, is_correct, marks_awarded)
+                 SELECT %d, at.id, u.question_id, NULL, '', NULL, 0
+                 FROM {$attempts} at
+                 INNER JOIN (
+                     SELECT pq.question_id
+                     FROM {$paper_q} pq
+                     INNER JOIN {$questions} q ON q.id = pq.question_id AND q.question_type = %s
+                     WHERE pq.paper_id = %d
+                       AND NOT EXISTS (SELECT 1 FROM {$questions} c WHERE c.parent_id = q.id)
+                     UNION
+                     SELECT c.id
+                     FROM {$paper_q} pq
+                     INNER JOIN {$questions} c ON c.parent_id = pq.question_id AND c.question_type = %s
+                     WHERE pq.paper_id = %d
+                 ) u
+                 WHERE at.paper_id = %d AND at.school_id = %d AND at.status IN ('submitted', 'graded')",
+                $school_id,
+                QuestionBankService::TYPE_THEORY,
+                $paper_id,
+                QuestionBankService::TYPE_THEORY,
+                $paper_id,
+                $paper_id,
+                $school_id
+            )
+        );
+
+        return max( 0, (int) $wpdb->rows_affected );
+    }
+
+    /**
      * Theory answers for one paper, ready to mark.
      *
      * Grouped by QUESTION rather than by student on purpose: marking every answer to
@@ -448,6 +521,8 @@ class TheoryService {
     public function marking_progress( int $school_id, int $paper_id ): array {
         global $wpdb;
 
+        $this->ensure_paper_rows( $school_id, $paper_id );
+
         $answers   = Schema::table( 'attempt_answers' );
         $attempts  = Schema::table( 'attempts' );
         $questions = $wpdb->prefix . 'educbt_questions';
@@ -479,6 +554,21 @@ class TheoryService {
      */
     public function papers_awaiting_marking( int $school_id, int $staff_id = 0 ): array {
         global $wpdb;
+
+        // Papers whose theory is answered on paper have no rows until someone creates them, so they would never show up as
+        // outstanding. Create the blank rows for any such paper that has submissions, then count as normal.
+        $sat_on_paper = (array) $wpdb->get_col(
+            $wpdb->prepare(
+                'SELECT DISTINCT p.id FROM ' . Schema::table( 'exam_papers' ) . ' p
+                 INNER JOIN ' . Schema::table( 'attempts' ) . " at ON at.paper_id = p.id AND at.status IN ('submitted', 'graded')
+                 WHERE p.school_id = %d AND p.theory_on_paper = 1",
+                $school_id
+            )
+        );
+
+        foreach ( $sat_on_paper as $on_paper_id ) {
+            $this->ensure_paper_rows( $school_id, absint( $on_paper_id ) );
+        }
 
         $answers   = Schema::table( 'attempt_answers' );
         $attempts  = Schema::table( 'attempts' );

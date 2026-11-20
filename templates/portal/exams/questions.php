@@ -501,6 +501,13 @@ window.EduCBTQS = {
             <span class="educbt-muted" style="font-size:.7rem;margin-left:22px">60-obj English structure</span>
         </div>
         <div id="qs-waec-why" class="educbt-muted" style="display:none;font-size:.78rem;align-self:flex-end;padding-bottom:6px;max-width:300px"></div>
+        <div id="qs-paper-wrap" style="min-width:220px;max-width:340px;display:none;flex-direction:column;justify-content:flex-end;padding-bottom:2px">
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:.85rem;cursor:pointer;font-weight:500">
+                <input type="checkbox" id="qs-theory-paper" style="width:auto;margin-top:3px;accent-color:var(--edu-primary,#3b82f6)">
+                <span>Students answer this theory on paper</span>
+            </label>
+            <span class="educbt-muted" style="font-size:.72rem;margin-left:24px">You still set and submit the questions here. Students read them on screen, write their answers on paper, and you record the marks afterwards.</span>
+        </div>
     </div>
 </div>
 
@@ -815,6 +822,7 @@ window.EduCBTQS = {
             var marksWrap = document.getElementById('qs-marks-wrap');
             if (marksWrap) marksWrap.style.display = currentExamType === 'theory' ? 'none' : 'flex';
             refreshWaecVisibility();
+            refreshPaperVisibility();
             if (subjectSel.value && classSel.value) loadSet();
             renderInput();
         });
@@ -830,6 +838,8 @@ window.EduCBTQS = {
     var writtenPanel = el('qs-written-panel');
     var waecCheckbox = el('qs-waec-mode');
     var currentWaecMode = false;
+    var paperCheckbox = el('qs-theory-paper');
+    var currentTheoryOnPaper = false;
     var writtenModal = el('qs-written-modal');
     var pendingModeSwitch = null;
 
@@ -952,6 +962,7 @@ window.EduCBTQS = {
                 default_marks: parseFloat(marksInput.value),
                 delivery_mode: currentDeliveryMode,
                 waec_mode: currentWaecMode,
+                theory_on_paper: currentTheoryOnPaper ? 1 : 0,
             }).then(function(r) {
                 if (r.success) currentSet = r.set;
             });
@@ -1011,6 +1022,46 @@ window.EduCBTQS = {
         var subject = (subjectSel.options[subjectSel.selectedIndex].textContent || '').toLowerCase();
         if (subject.indexOf('english') === -1) return 'WAEC Standard is available for English Language only.';
         return 'WAEC Standard is available for senior classes only (SS1 to SS3).';
+    }
+
+    // "Students answer this theory on paper" only means something for a computer-based THEORY set. It is hidden for
+    // objective sets (always on the computer) and for fully written papers (everything is already on paper), and it is
+    // locked once the set has been handed in, because it then describes work already submitted.
+    function refreshPaperVisibility() {
+        var wrap = el('qs-paper-wrap');
+        if (!wrap || !paperCheckbox) return;
+
+        var applies = currentExamType === 'theory' && currentDeliveryMode !== 'written';
+        wrap.style.display = applies ? 'flex' : 'none';
+
+        if (!applies) { return; }
+
+        paperCheckbox.checked = currentTheoryOnPaper;
+        paperCheckbox.disabled = !!(currentSet && !isEditable());
+    }
+
+    if (paperCheckbox) {
+        paperCheckbox.addEventListener('change', function() {
+            currentTheoryOnPaper = this.checked;
+            if (!currentSet) { return; }   // nothing saved yet: it is sent with the set when the first question creates it
+
+            apiCall('POST', 'question-sets', {
+                subject_id: parseInt(subjectSel.value),
+                level_id: currentScope().level_id,
+                department_id: currentScope().department_id,
+                exam_type: currentExamType,
+                default_marks: parseFloat(marksInput.value),
+                delivery_mode: currentDeliveryMode,
+                waec_mode: currentWaecMode,
+                theory_on_paper: currentTheoryOnPaper ? 1 : 0,
+            }).then(function(r) {
+                if (r && r.success && r.set) {
+                    currentSet = r.set;
+                    currentTheoryOnPaper = !!parseInt(r.set.theory_on_paper || 0);
+                }
+                refreshPaperVisibility();
+            });
+        });
     }
 
     function refreshWaecVisibility() {
@@ -1165,6 +1216,7 @@ window.EduCBTQS = {
                 }
                 currentSet = r.set;
                 currentQuestions = r.questions || [];
+                currentTheoryOnPaper = !!(r.set && parseInt(r.set.theory_on_paper || 0));
                 if (r.set && r.set.delivery_mode) {
                     currentDeliveryMode = r.set.delivery_mode;
                     setDeliveryModeUI(currentDeliveryMode);
@@ -1181,6 +1233,7 @@ window.EduCBTQS = {
                 renderStatusBanner();
                 // Apply written mode UI after loading — the set may have been saved as written
                 applyWrittenMode(currentDeliveryMode === 'written');
+                refreshPaperVisibility();
                 // Resume affordance: coming back to a scope that already has work
                 // should say so, not look like a blank slate.
                 if (r.set && currentQuestions.length > 0) {
@@ -1214,6 +1267,7 @@ window.EduCBTQS = {
             default_marks: parseFloat(marksInput.value),
             delivery_mode: currentDeliveryMode,
             waec_mode: currentWaecMode,
+            theory_on_paper: currentTheoryOnPaper ? 1 : 0,
         }).then(function(r) {
             if (r && r.success) { currentSet = r.set; cb(currentSet); return currentSet; }
 
@@ -4101,6 +4155,7 @@ window.EduCBTQS = {
                 }
                 currentSet = r.set;
                 currentQuestions = r.questions || [];
+                currentTheoryOnPaper = !!(r.set && parseInt(r.set.theory_on_paper || 0));
                 if (r.set && r.set.delivery_mode) {
                     currentDeliveryMode = r.set.delivery_mode;
                     setDeliveryModeUI(currentDeliveryMode);
