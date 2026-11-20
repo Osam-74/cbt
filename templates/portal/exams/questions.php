@@ -3401,6 +3401,99 @@ window.EduCBTQS = {
         return h;
     }
 
+    // ── Passages: list with edit (pencil) and delete (bin) ───────────────────────────────────────────
+    // A passage's text is shown wherever it is used, so editing it changes every question on it. Deleting it deletes those
+    // questions too, so the teacher is told how many first, and the server refuses when any of them is already submitted,
+    // approved, in a paper or answered.
+    function passageManagerHtml() {
+        if (!passagePanelOn()) return '';
+        var subj = parseInt(subjectSel.value) || 0;
+        var list = (API.passages || []).filter(function(p) { return !p.subject_id || parseInt(p.subject_id) === subj; });
+        if (!list.length) return '';
+        var counts = {};
+        currentQuestions.forEach(function(q) { if (q.passage_id) counts[q.passage_id] = (counts[q.passage_id] || 0) + 1; });
+        var h = '<div id="qs-passage-list" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--edu-line);border-radius:8px">';
+        h += '<div style="font-weight:600;font-size:.9rem;margin-bottom:6px">Passages</div><ul style="list-style:none;margin:0;padding:0">';
+        list.forEach(function(p) {
+            var n = counts[p.id] || 0;
+            h += '<li style="display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--edu-line)">';
+            h += '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(p.title) + '</span>';
+            h += '<span class="educbt-muted" style="font-size:.78rem;white-space:nowrap">' + (n ? n + ' question' + (n === 1 ? '' : 's') + ' here' : 'none here') + '</span>';
+            h += '<button type="button" class="educbt-btn qs-pass-edit" data-id="' + p.id + '" title="Edit passage" aria-label="Edit passage ' + esc(p.title) + '" style="padding:3px 8px;font-size:.9rem;line-height:1">&#9998;</button>';
+            h += '<button type="button" class="educbt-btn qs-pass-del" data-id="' + p.id + '" title="Delete passage" aria-label="Delete passage ' + esc(p.title) + '" style="padding:3px 8px;font-size:.9rem;line-height:1;color:#c44;border-color:#e0c4c4">&#128465;</button>';
+            h += '</li>';
+        });
+        return h + '</ul></div>';
+    }
+
+    document.addEventListener('click', function(ev) {
+        var e = ev.target.closest && ev.target.closest('.qs-pass-edit'), d = ev.target.closest && ev.target.closest('.qs-pass-del');
+        if (e) { ev.preventDefault(); qsEditPassage(parseInt(e.getAttribute('data-id'))); }
+        if (d) { ev.preventDefault(); qsDeletePassage(parseInt(d.getAttribute('data-id'))); }
+    });
+
+    function passageModal(inner) {
+        var o = document.createElement('div'); o.id = 'qs-pass-modal';
+        o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+        o.innerHTML = '<div role="dialog" aria-modal="true" style="background:#fff;border-radius:12px;padding:22px;max-width:580px;width:100%;max-height:85vh;overflow-y:auto">' + inner + '</div>';
+        document.body.appendChild(o);
+        return o;
+    }
+
+    window.qsEditPassage = function(id) {
+        apiCall('GET', 'passages/' + id).then(function(p) {
+            if (!p || !p.id) { alert('That passage could not be opened.'); return; }
+            var o = passageModal(
+                '<h3 style="margin:0 0 12px;font-size:1.1rem">Edit passage</h3>' +
+                '<p class="educbt-muted" style="margin:0 0 12px;font-size:.85rem">Every question on this passage will show the change.</p>' +
+                '<label style="font-size:.8rem;color:var(--edu-muted)">Title</label><input type="text" id="qpe-title" class="educbt-input" style="width:100%;margin:3px 0 10px" value="' + esc(p.title || '') + '">' +
+                '<label style="font-size:.8rem;color:var(--edu-muted)">Instructions</label><textarea id="qpe-instr" class="educbt-input" rows="2" style="width:100%;margin:3px 0 10px">' + esc(p.instructions || '') + '</textarea>' +
+                '<label style="font-size:.8rem;color:var(--edu-muted)">Passage</label><textarea id="qpe-body" class="educbt-input" rows="9" style="width:100%;margin:3px 0 12px">' + esc(p.body || '') + '</textarea>' +
+                '<div id="qpe-err" role="alert" style="color:#a33;font-size:.85rem;margin-bottom:8px;display:none"></div>' +
+                '<div style="display:flex;gap:8px"><button type="button" id="qpe-save" class="educbt-btn educbt-btn--primary">Save changes</button><button type="button" id="qpe-cancel" class="educbt-btn" style="margin-left:auto">Cancel</button></div>');
+            document.getElementById('qpe-cancel').onclick = function() { o.remove(); };
+            document.getElementById('qpe-save').onclick = function() {
+                var btn = this, err = document.getElementById('qpe-err');
+                btn.disabled = true; err.style.display = 'none';
+                apiCall('POST', 'passages/' + id + '/edit', { title: document.getElementById('qpe-title').value, instructions: document.getElementById('qpe-instr').value, body: document.getElementById('qpe-body').value })
+                    .then(function(r) {
+                        btn.disabled = false;
+                        if (r && r.success) {
+                            var m = (API.passages || []).find(function(x) { return parseInt(x.id) === id; });
+                            if (m) m.title = document.getElementById('qpe-title').value.trim();
+                            o.remove(); showSaved('Passage saved'); loadSet();
+                        } else { err.textContent = (r && (r.error || r.message)) || 'The passage could not be saved.'; err.style.display = 'block'; }
+                    });
+            };
+        });
+    };
+
+    window.qsDeletePassage = function(id) {
+        apiCall('GET', 'passages/' + id + '/delete-preview').then(function(pv) {
+            if (!pv || !pv.found) { alert('That passage was not found. Reload the page.'); return; }
+            var warn = pv.allowed
+                ? '<p style="margin:0 0 10px">You are about to delete <strong>' + esc(pv.title) + '</strong>.</p>' +
+                  '<p style="margin:0 0 14px;padding:10px 12px;background:#fdecec;border:1px solid #f0c4c4;border-radius:8px"><strong>' + (pv.questions ? 'All ' + pv.questions + ' question' + (pv.questions === 1 ? '' : 's') + ' already written on this passage will be deleted with it.' : 'No questions are written on it yet.') + '</strong> This cannot be undone.</p>'
+                : '<p style="margin:0 0 14px;padding:10px 12px;background:#fff3dc;border:1px solid #ecd9a8;border-radius:8px">' + esc(pv.reason) + '</p>';
+            var o = passageModal('<h3 style="margin:0 0 12px;font-size:1.1rem">Delete passage</h3>' + warn +
+                '<div style="display:flex;gap:8px">' + (pv.allowed ? '<button type="button" id="qpd-go" class="educbt-btn" style="background:#c0392b;color:#fff;border-color:#c0392b">' + (pv.questions ? 'Delete passage and ' + pv.questions + ' question' + (pv.questions === 1 ? '' : 's') : 'Delete passage') + '</button>' : '') +
+                '<button type="button" id="qpd-cancel" class="educbt-btn" style="margin-left:auto">' + (pv.allowed ? 'Keep it' : 'Close') + '</button></div>');
+            document.getElementById('qpd-cancel').onclick = function() { o.remove(); };
+            var go = document.getElementById('qpd-go');
+            if (go) go.onclick = function() {
+                go.disabled = true;
+                apiCall('DELETE', 'passages/' + id).then(function(r) {
+                    o.remove();
+                    if (r && r.success) {
+                        API.passages = (API.passages || []).filter(function(x) { return parseInt(x.id) !== id; });
+                        showSaved('Passage deleted' + (r.deleted_questions ? ' with ' + r.deleted_questions + ' question' + (r.deleted_questions === 1 ? '' : 's') : ''));
+                        loadSet();
+                    } else { alert((r && (r.error || r.message)) || 'The passage could not be deleted.'); }
+                });
+            };
+        });
+    };
+
     window.qsPassagePanelOpen = false;
     window.qsTogglePassagePanel = function() { window.qsPassagePanelOpen = !window.qsPassagePanelOpen; renderPreview(); };
 
@@ -3483,7 +3576,7 @@ window.EduCBTQS = {
         list.style.display = 'block';
 
         const editable = isEditable();
-        let html = passagePanelHtml();
+        let html = passageManagerHtml() + passagePanelHtml();
         html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
         html += '<h3 style="margin:0;font-size:1rem">Questions in this set (' + currentQuestions.length + ')</h3>';
         html += '<div style="display:flex;gap:6px;align-items:center">';

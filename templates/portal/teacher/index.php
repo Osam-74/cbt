@@ -219,6 +219,16 @@ if ( isset( $educbt_role_names[ $educbt_actor_role ] ) ) {
 
 $educbt_title = $educbt_role_label . ' Dashboard';
 
+// Student population chart: ONLY the classes this person is class teacher of. The classes are chosen in the query, so a subject
+// teacher gets nothing and no other class's numbers are ever sent to this page.
+$pop_classes = [];
+if ( ! empty( $class_teacher_of ) ) {
+    $pop_classes = ( new \EduCBTPro\Services\PopulationService() )->by_class(
+        $school_id,
+        array_map( static fn( $h ) => (int) $h['class_id'], $class_teacher_of )
+    );
+}
+
 // Result pipeline for class teacher(s)
 $teacher_pipeline = [];
 if ( ! empty( $class_teacher_of ) ) {
@@ -241,6 +251,7 @@ if ( $session_id > 0 && $staff_id > 0 ) {
 }
 
 $educbt_body = static function () use (
+    $pop_classes,
     $tt_periods, $tt_slot,
     $held, $class_teacher_of, $subject_teacher_of, $grouped_ca, $total_my_students,
     $duties, $session, $term, $my_questions, $my_pending_questions, $my_tests,
@@ -846,6 +857,18 @@ $educbt_body = static function () use (
                 <?php endif; ?>
             </div>
         </div>
+
+        <!-- Student population: only the classes I am class teacher of -->
+        <?php if ( ! empty( $class_teacher_of ) ) : ?>
+            <div class="edu-card" style="margin-bottom:20px">
+                <div class="edu-card-header"><h2 class="edu-card-title"><?php echo count( $class_teacher_of ) === 1 ? 'Student population in my class' : 'Student population in my classes'; ?></h2></div>
+                <div class="edu-card-body" style="padding:14px 18px 18px">
+                    <?php if ( $pop_classes ) : require EDUCBT_PRO_PATH . 'templates/portal/partials/population-chart.php'; else : ?>
+                        <p style="margin:0;color:#69766c">No students are enrolled in your class<?php echo count( $class_teacher_of ) === 1 ? '' : 'es'; ?> in the current session yet.</p>
+                    <?php endif; ?>
+                </div>
+            </div>
+        <?php endif; ?>
 
         <!-- My timetable -->
         <?php if ( $tt_periods && $tt_slot ) : ?>

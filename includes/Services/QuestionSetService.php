@@ -1870,6 +1870,134 @@ class QuestionSetService {
         return [ 'success' => true, 'linked' => $passage_id > 0 ? count( $ids ) : 0 ];
     }
 
+    /**
+     * What deleting a passage would remove, and whether it is allowed. Used for the warning the teacher confirms.
+     *
+     * Deleting a passage deletes every question written on it, so it is allowed only when that cannot touch exam material:
+     * every question must sit in a set that is still a draft or returned (the rule for deleting any single question),
+     * the actor must be assigned to that set's subject, and no question may already be in an exam paper or have been answered.
+     *
+     * @return array{found:bool,title:string,questions:int,sets:int,allowed:bool,reason:string}
+     */
+    public function passage_delete_preview( int $school_id, int $passage_id ): array {
+        global $wpdb;
+
+        $passages  = Schema::table( 'passages' );
+        $questions = $wpdb->prefix . 'educbt_questions';
+        $sets      = Schema::table( 'question_sets' );
+        $pq        = Schema::table( 'paper_questions' );
+        $ans       = Schema::table( 'attempt_answers' );
+
+        $p = $wpdb->get_row( $wpdb->prepare( "SELECT id, title FROM {$passages} WHERE id = %d AND school_id = %d AND status = 'active'", $passage_id, $school_id ), ARRAY_A );
+        if ( ! $p ) {
+            return [ 'found' => false, 'title' => '', 'questions' => 0, 'sets' => 0, 'allowed' => false, 'reason' => 'That passage was not found.' ];
+        }
+
+        $rows = (array) $wpdb->get_results( $wpdb->prepare(
+            "SELECT q.id, q.question_set_id, s.status AS set_status, s.teacher_id, s.subject_id, s.level_id, s.department_id
+             FROM {$questions} q LEFT JOIN {$sets} s ON s.id = q.question_set_id AND s.school_id = q.school_id
+             WHERE q.passage_id = %d AND q.school_id = %d",
+            $passage_id, $school_id
+        ), ARRAY_A );
+
+        $out = [ 'found' => true, 'title' => (string) $p['title'], 'questions' => count( $rows ), 'sets' => count( array_unique( array_column( $rows, 'question_set_id' ) ) ), 'allowed' => true, 'reason' => '' ];
+
+        foreach ( $rows as $r ) {
+            if ( ! $r['set_status'] || ! $this->is_editable( (string) $r['set_status'] ) ) {
+                $out['allowed'] = false;
+                $out['reason']  = 'Some of its questions are already submitted or approved, so the passage cannot be deleted. Ask the exam officer to return those questions first.';
+                break;
+            }
+            if ( ! $this->verify_assignment( $school_id, (int) $r['teacher_id'], (int) $r['subject_id'], (int) $r['level_id'], (int) $r['department_id'] ) ) {
+                $out['allowed'] = false;
+                $out['reason']  = 'Some of its questions belong to a subject you are not assigned to, so you cannot delete this passage.';
+                break;
+            }
+        }
+
+        if ( $out['allowed'] && $rows ) {
+            $ids  = implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) );
+            $used = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$pq} WHERE question_id IN ({$ids})" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$ans} WHERE question_id IN ({$ids})" );
+            if ( $used > 0 ) {
+                $out['allowed'] = false;
+                $out['reason']  = 'Some of its questions are already in an exam paper or have been answered, so the passage cannot be deleted.';
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Delete a passage together with every question written on it (and those questions' options and parts).
+     * Refused unless passage_delete_preview() allows it; nothing is changed when it is refused.
+     *
+     * @return array{success:bool,error?:string,deleted_questions?:int}
+     */
+    public function delete_passage_with_questions( int $school_id, int $passage_id ): array {
+        global $wpdb;
+
+        $preview = $this->passage_delete_preview( $school_id, $passage_id );
+        if ( ! $preview['found'] ) {
+            return [ 'success' => false, 'error' => $preview['reason'] ];
+        }
+        if ( ! $preview['allowed'] ) {
+            return [ 'success' => false, 'error' => $preview['reason'] ];
+        }
+
+        $questions = $wpdb->prefix . 'educbt_questions';
+        $options   = Schema::table( 'question_options' );
+        $sub_items = Schema::table( 'question_sub_items' );
+        $ids       = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$questions} WHERE passage_id = %d AND school_id = %d", $passage_id, $school_id ) ) );
+
+        // A question can have child parts (parent_id); take them with it so none is left without its parent.
+        if ( $ids ) {
+            $list  = implode( ',', $ids );
+            $ids   = array_values( array_unique( array_merge( $ids, array_map( 'intval', (array) $wpdb->get_col( "SELECT id FROM {$questions} WHERE parent_id IN ({$list}) AND school_id = " . (int) $school_id ) ) ) ) );
+            $all   = implode( ',', $ids );
+            $wpdb->query( "DELETE FROM {$sub_items} WHERE question_id IN ({$all})" );
+            $wpdb->query( "DELETE FROM {$options} WHERE question_id IN ({$all})" );
+            $wpdb->query( "DELETE FROM {$questions} WHERE id IN ({$all}) AND school_id = " . (int) $school_id );
+        }
+
+        // The passage itself is archived (the same soft delete the rest of the plugin uses), so it stops appearing everywhere.
+        $this->delete_passage( $school_id, $passage_id );
+
+        return [ 'success' => true, 'deleted_questions' => count( $ids ) ];
+    }
+
+    /**
+     * Change a passage's title, instructions or text. Every question on it shows the change, so it follows the same rule as
+     * deleting it: refused once any of its questions is in a submitted or approved set, or when the actor is not assigned.
+     * A passage with no questions yet can always be edited by whoever may write questions.
+     *
+     * @return array{success:bool,error?:string}
+     */
+    public function edit_passage( int $school_id, int $passage_id, array $data ): array {
+        $preview = $this->passage_delete_preview( $school_id, $passage_id );
+        if ( ! $preview['found'] ) {
+            return [ 'success' => false, 'error' => 'That passage was not found.' ];
+        }
+        $title = trim( sanitize_text_field( (string) ( $data['title'] ?? '' ) ) );
+        $body  = trim( (string) ( $data['body'] ?? '' ) );
+        if ( $title === '' || wp_strip_all_tags( $body ) === '' ) {
+            return [ 'success' => false, 'error' => 'A passage needs a title and some text.' ];
+        }
+        // Reuse the delete rule: editing changes exam text just as much as deleting would remove it. Used-in-paper questions are
+        // allowed to keep their passage text correct (a typo fix) only while their sets are editable, so the same gate applies.
+        if ( $preview['questions'] > 0 && ! $preview['allowed'] ) {
+            return [ 'success' => false, 'error' => str_replace( 'cannot be deleted', 'cannot be changed', str_replace( 'so you cannot delete this passage', 'so you cannot change this passage', $preview['reason'] ) ) ];
+        }
+        global $wpdb;
+        // Saving the same text again changes no row, which is fine. Only a database error is a failure.
+        $wpdb->update( Schema::table( 'passages' ), [ 'title' => $title, 'instructions' => wp_kses_post( (string) ( $data['instructions'] ?? '' ) ), 'body' => wp_kses_post( $body ) ],
+            [ 'id' => $passage_id, 'school_id' => $school_id ], [ '%s', '%s', '%s' ], [ '%d', '%d' ] );
+        if ( $wpdb->last_error !== '' ) {
+            return [ 'success' => false, 'error' => 'The passage could not be saved.' ];
+        }
+
+        return [ 'success' => true ];
+    }
+
     public function delete_passage( int $school_id, int $passage_id ): bool {
         global $wpdb;
 

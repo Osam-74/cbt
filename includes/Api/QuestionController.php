@@ -246,6 +246,28 @@ class QuestionController {
             ]
         );
 
+        // What deleting a passage would remove, so the teacher can be warned before confirming.
+        register_rest_route(
+            self::NAMESPACE,
+            '/passages/(?P<passage_id>\d+)/delete-preview',
+            [
+                'methods'             => 'GET',
+                'callback'            => [ $this, 'passage_delete_preview' ],
+                'permission_callback' => static fn(): bool => is_user_logged_in() && Gate::allows( Capabilities::WRITE_QUESTIONS ),
+            ]
+        );
+
+        // Edit a passage's title, instructions and text. It changes for every question that uses it.
+        register_rest_route(
+            self::NAMESPACE,
+            '/passages/(?P<passage_id>\d+)/edit',
+            [
+                'methods'             => 'POST',
+                'callback'            => [ $this, 'edit_passage' ],
+                'permission_callback' => static fn(): bool => is_user_logged_in() && Gate::allows( Capabilities::WRITE_QUESTIONS ),
+            ]
+        );
+
         register_rest_route(
             self::NAMESPACE,
             '/passages/(?P<passage_id>\d+)',
@@ -1281,14 +1303,41 @@ class QuestionController {
         return [ 'success' => true, 'linked' => (int) ( $result['linked'] ?? 0 ) ];
     }
 
+    /**
+     * DELETE /passages/{id}: removes the passage AND every question written on it. The page shows the warning first
+     * (passage_delete_preview) and only sends this once the teacher confirms; the service refuses again if anything
+     * is submitted, approved, in a paper or answered, so a stale page cannot erase exam material.
+     */
     public function delete_passage( $request ) {
         $school_id   = absint( ( new TenantContext() )->get_school_id() ?? 0 );
         $passage_id  = absint( $request->get_param( 'passage_id' ) ?? 0 );
         $service     = new QuestionSetService();
 
-        $ok = $service->delete_passage( $school_id, $passage_id );
+        $r = $service->delete_passage_with_questions( $school_id, $passage_id );
 
-        return rest_ensure_response( [ 'success' => $ok ] );
+        return rest_ensure_response( [ 'success' => ! empty( $r['success'] ), 'error' => $r['error'] ?? '', 'deleted_questions' => (int) ( $r['deleted_questions'] ?? 0 ) ] );
+    }
+
+    public function passage_delete_preview( $request ) {
+        $school_id  = absint( ( new TenantContext() )->get_school_id() ?? 0 );
+        $passage_id = absint( $request->get_param( 'passage_id' ) ?? 0 );
+
+        return rest_ensure_response( ( new QuestionSetService() )->passage_delete_preview( $school_id, $passage_id ) );
+    }
+
+    /** POST /passages/{id}/edit { title, instructions, body }. Same permission rule as deleting: only where the questions on it are still editable. */
+    public function edit_passage( $request ) {
+        $school_id  = absint( ( new TenantContext() )->get_school_id() ?? 0 );
+        $passage_id = absint( $request->get_param( 'passage_id' ) ?? 0 );
+        $service    = new QuestionSetService();
+
+        $r = $service->edit_passage( $school_id, $passage_id, [
+            'title'        => (string) $request->get_param( 'title' ),
+            'instructions' => (string) $request->get_param( 'instructions' ),
+            'body'         => (string) $request->get_param( 'body' ),
+        ] );
+
+        return rest_ensure_response( $r );
     }
 
 }

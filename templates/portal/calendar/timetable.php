@@ -207,7 +207,6 @@ $educbt_body  = static function () use ( $notice, $errors, $session_id, $classes
 
         <?php if ( empty( $periods ) ) : ?>
         <div class="tt-preset">
-            <p style="margin:0 0 10px"><strong>Start from a typical school day.</strong> Lessons begin at 08:15, each period is 40 minutes, with a short break after the second period and a long break after the fifth. You can change any of it afterwards.</p>
             <form method="post" class="educbt-form cal-form">
                 <?php wp_nonce_field( 'educbt_tt_period' ); ?><input type="hidden" name="tt_action" value="typical_day">
                 <label><span>School starts</span><input type="time" name="day_start" value="08:15"></label>

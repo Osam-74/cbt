@@ -48,9 +48,21 @@ final class PopulationService {
         return array_values( $out );
     }
 
-    /** @return array<int,array{class_id:int,name:string,male:int,female:int,unknown:int,total:int}> Classes with no students are left out, ordered by level then arm. */
-    public function by_class( int $school_id ): array {
+    /**
+     * @param array<int,int>|null $only_classes null = every class (the principal's view). A list limits the chart to those classes, in the
+     *                                          query itself, so a class teacher's page never carries another class's numbers. An empty list gives nothing.
+     * @return array<int,array{class_id:int,name:string,male:int,female:int,unknown:int,total:int}> Classes with no students are left out, ordered by level then arm.
+     */
+    public function by_class( int $school_id, ?array $only_classes = null ): array {
         global $wpdb;
+        $only = '';
+        if ( $only_classes !== null ) {
+            $ids = array_values( array_unique( array_filter( array_map( 'intval', $only_classes ), static fn( $i ) => $i > 0 ) ) );
+            if ( ! $ids ) {
+                return [];
+            }
+            $only = ' AND en.class_id IN (' . implode( ',', $ids ) . ')';
+        }
         $session = ( new AcademicYearService() )->current_session( $school_id );
         $sid     = (int) ( $session['id'] ?? 0 );
         if ( $sid <= 0 ) {
@@ -67,7 +79,7 @@ final class PopulationService {
                INNER JOIN {$st} s ON s.id = en.student_id AND s.school_id = en.school_id AND s.status = 'active'
                INNER JOIN {$c} c ON c.id = en.class_id AND c.school_id = en.school_id
                LEFT JOIN {$l} lv ON lv.id = c.level_id
-              WHERE en.school_id = %d AND en.session_id = %d AND en.status = 'active'
+              WHERE en.school_id = %d AND en.session_id = %d AND en.status = 'active'{$only}
               GROUP BY c.id, c.display_name, s.gender, lv.level_order, c.arm
               ORDER BY lv.level_order ASC, c.arm ASC, c.id ASC",
             $school_id, $sid

@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.35.1
+Stable tag: 3.36.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,13 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.36.0 =
+- Comprehension passages in the Question Bank can now be corrected or removed. Each passage in the list has a pencil to change its title, instructions and text, and a bin to delete it. The questions already written on a passage stay linked when it is edited.
+- Deleting a passage tells you exactly what will go: "All 3 questions already written on this passage will be deleted with it. This cannot be undone." Keeping it changes nothing. Once any question on the passage has been handed in or approved, or is already placed in an exam paper, the passage cannot be deleted or edited, and nothing at all is removed.
+- Class teachers now see a "Student population" chart on their dashboard, showing only the class or classes they are class teacher of, with boys, girls and the total. Teachers who only teach a subject do not see it. The principal's chart still shows every class.
+- The extra sentence above the school-day form on the Class Timetable ("Start from a typical school day...") is removed. The form itself is unchanged.
+- Nothing is added to or removed from the database by the update. Existing passages, questions, papers and timetables are unchanged until someone chooses to edit or delete one.
 
 = 3.35.1 =
 - Academic Calendar now fills in every date for you. From a term's resumption date to its closing date, each Monday to Friday shows as a regular school day and each Saturday and Sunday as a weekend. Dates outside a term show nothing. Nobody has to set up any date, and the shading follows the term dates whenever they change.
