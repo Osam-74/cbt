@@ -1267,3 +1267,8 @@ body.educbt-portal .tt-row__tools button:disabled { opacity: .35 !important; cur
 body.educbt-portal .tt-row__tools button.is-danger:hover { background: #fdeeee !important; border-color: #c44 !important; color: #c44 !important; }
 body.educbt-portal .tt-sched__add { display: flex !important; align-items: center !important; gap: 8px !important; margin-top: 12px !important; flex-wrap: wrap !important; }
 @media (max-width: 720px) { body.educbt-portal .tt-row { grid-template-columns: 1fr 1fr !important; } body.educbt-portal .tt-row__time { grid-column: 1 / -1 !important; } body.educbt-portal .tt-row__tools { grid-column: 1 / -1 !important; justify-content: flex-start !important; } }
+
+/* Read-only week on the dashboards: today's row stands out so a glance answers "what is next". */
+body.educbt-portal .tt-board--readonly tr.tt-today th.tt-day,
+body.educbt-portal .tt-board--readonly tr.tt-today td { background: #eef7e6 !important; }
+body.educbt-portal .tt-board--readonly tr.tt-today th.tt-day { box-shadow: inset 3px 0 0 #3f8f3a; }

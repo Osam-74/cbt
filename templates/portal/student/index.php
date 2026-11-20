@@ -239,7 +239,29 @@ $today_label = wp_date( 'l, j F' );
 
 $educbt_title = 'Dashboard';
 
+// ── This week's timetable: the student's own class, once its teacher has published it ──
+$tt_service  = new \EduCBTPro\Services\ClassTimetableService();
+$tt_periods  = [];
+$tt_slot     = [];
+$tt_state    = 'none'; // none = no class, unpublished = not out yet, ready = show it
+$tt_class_id = (int) $wpdb->get_var( $wpdb->prepare(
+    "SELECT e.class_id FROM {$enrollments_t} e INNER JOIN {$sessions_table} ss ON ss.id = e.session_id AND ss.is_current = 1
+     WHERE e.school_id = %d AND e.student_id = %d AND e.status = 'active' ORDER BY e.id DESC LIMIT 1",
+    $school_id, $student_id
+) );
+$tt_session_id = (int) $wpdb->get_var( "SELECT id FROM {$sessions_table} WHERE school_id = " . (int) $school_id . ' AND is_current = 1 LIMIT 1' );
+if ( $tt_class_id > 0 && $tt_session_id > 0 ) {
+    $tt_state = $tt_service->is_published( $school_id, $tt_session_id, $tt_class_id ) ? 'ready' : 'unpublished';
+    if ( $tt_state === 'ready' ) {
+        $tt_periods = $tt_service->periods( $school_id );
+        foreach ( $tt_service->published_lessons_for_class( $school_id, $tt_session_id, $tt_class_id ) as $l ) {
+            $tt_slot[ (int) $l['weekday'] ][ (int) $l['period_id'] ] = $l;
+        }
+    }
+}
+
 $educbt_body = static function () use (
+    $tt_state, $tt_periods, $tt_slot,
     $greeting, $first_name, $school_name, $class_label, $today_label,
     $ca_completed, $exams_completed, $total_ca, $total_exams, $next_exam_text, $avg_score_text,
     $active, $upcoming, $term_results, $available_tests
@@ -303,6 +325,16 @@ $educbt_body = static function () use (
                 <span class="edu-stat__value"><?php echo esc_html( $avg_score_text ); ?></span>
             </div>
         </section>
+
+        <?php if ( $tt_state === 'ready' && $tt_periods ) : ?>
+        <section class="edu-dash__timetable" style="margin:0 0 14px">
+            <div class="educbt-card">
+                <h2 style="margin:0 0 4px">My timetable</h2>
+                <p class="educbt-muted" style="margin:0 0 10px"><?php echo esc_html( $class_label ); ?>. Today is highlighted.</p>
+                <?php $tt_label = 'My class timetable'; $tt_show_class = false; require EDUCBT_PRO_PATH . 'templates/portal/partials/timetable-week.php'; ?>
+            </div>
+        </section>
+        <?php endif; ?>
 
         <!-- Main grid: ticket card + quick links -->
         <section class="edu-dash__main">

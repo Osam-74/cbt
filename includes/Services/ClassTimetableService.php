@@ -404,6 +404,38 @@ class ClassTimetableService {
     }
 
     /**
+     * A teacher's own week: every lesson where they are the teacher, in any class. Only lessons of PUBLISHED class timetables are
+     * included, so a half-built timetable never reaches a teacher's dashboard before the class teacher has published it.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function lessons_for_staff( int $school_id, int $session_id, int $staff_id ): array {
+        global $wpdb;
+        if ( $staff_id <= 0 ) {
+            return [];
+        }
+
+        return (array) $wpdb->get_results( $wpdb->prepare(
+            'SELECT l.*, sub.name AS subject_name, c.display_name AS class_name
+             FROM ' . Schema::table( 'timetable_lessons' ) . ' l
+             INNER JOIN ' . Schema::table( 'timetable_publication' ) . ' pub ON pub.school_id = l.school_id AND pub.session_id = l.session_id AND pub.class_id = l.class_id AND pub.published_at IS NOT NULL
+             LEFT JOIN ' . Schema::table( 'subjects_v2' ) . ' sub ON sub.id = l.subject_id
+             LEFT JOIN ' . Schema::table( 'classes' ) . ' c ON c.id = l.class_id
+             WHERE l.school_id = %d AND l.session_id = %d AND l.staff_id = %d',
+            $school_id, $session_id, $staff_id
+        ), ARRAY_A );
+    }
+
+    /**
+     * The lessons a student (or parent) may see for a class: nothing until the timetable is published.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function published_lessons_for_class( int $school_id, int $session_id, int $class_id ): array {
+        return $this->is_published( $school_id, $session_id, $class_id ) ? $this->lessons_for_class( $school_id, $session_id, $class_id ) : [];
+    }
+
+    /**
      * Put a lesson in a slot (or replace what is there).
      *
      * @return array{success:bool,error?:string}

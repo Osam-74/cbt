@@ -226,7 +226,22 @@ if ( ! empty( $class_teacher_of ) ) {
     $teacher_pipeline = $rws->pipeline_overview( $school_id, $term_id );
 }
 
+// ── My week: every lesson I teach, from the class timetables that have been published ──
+$tt_service = new \EduCBTPro\Services\ClassTimetableService();
+$tt_periods = [];
+$tt_slot    = [];
+if ( $session_id > 0 && $staff_id > 0 ) {
+    $tt_lessons = $tt_service->lessons_for_staff( $school_id, $session_id, $staff_id );
+    if ( $tt_lessons ) {
+        $tt_periods = $tt_service->periods( $school_id );
+        foreach ( $tt_lessons as $l ) {
+            $tt_slot[ (int) $l['weekday'] ][ (int) $l['period_id'] ] = $l;
+        }
+    }
+}
+
 $educbt_body = static function () use (
+    $tt_periods, $tt_slot,
     $held, $class_teacher_of, $subject_teacher_of, $grouped_ca, $total_my_students,
     $duties, $session, $term, $my_questions, $my_pending_questions, $my_tests,
     $marking, $exam_prep_open, $teacher_pipeline, $educbt_role_label, $open_window
@@ -831,6 +846,15 @@ $educbt_body = static function () use (
                 <?php endif; ?>
             </div>
         </div>
+
+        <!-- My timetable -->
+        <?php if ( $tt_periods && $tt_slot ) : ?>
+            <div class="edu-card">
+                <div class="edu-card-header"><h2 class="edu-card-title">My timetable</h2></div>
+                <p style="margin:0 0 10px;color:var(--ink-500,#69766C)">The lessons you teach this week. Today is highlighted.</p>
+                <?php $tt_label = 'My teaching timetable'; $tt_show_class = true; require EDUCBT_PRO_PATH . 'templates/portal/partials/timetable-week.php'; ?>
+            </div>
+        <?php endif; ?>
 
         <!-- Secondary Section Grid: Class Teacher Headed + Invigilation Schedule -->
         <div class="edu-grid-2">
