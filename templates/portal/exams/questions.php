@@ -2067,6 +2067,10 @@ window.EduCBTQS = {
                 return;
             }
 
+            // Register it on the page now, so its pencil and bin appear straight away and not only after a reload.
+            if (!API.passages) API.passages = [];
+            API.passages.unshift({ id: pr.id, title: title || 'Cloze passage', passage_type: 'cloze', instructions: '', body: passageText, subject_id: parseInt(subjectSel.value) || 0 });
+
             ensureSet().then(function(setOk) {
                 if (!setOk || !currentSet) {
                     btn.disabled = false;
@@ -2308,6 +2312,9 @@ window.EduCBTQS = {
                 // so sub-questions and marking guides work exactly as elsewhere.
                 pendingPassageId = r.id;
                 pendingInstruction = el('p1-instruction').value.trim();
+                // Register it on the page now, so its pencil and bin appear straight away and not only after a reload.
+                if (!API.passages) API.passages = [];
+                API.passages.unshift({ id: r.id, title: el('p1-title').value.trim() || (isSummary ? 'Summary passage' : 'Comprehension passage'), passage_type: isSummary ? 'summary' : 'comprehension', instructions: pendingInstruction, body: body, subject_id: parseInt(subjectSel.value) || 0 });
                 showSaved('Passage saved \u2014 now add its questions');
                 renderManualEntry(container);
             });
@@ -3369,6 +3376,13 @@ window.EduCBTQS = {
         return !!(currentSet && isEnglishSubject() && !currentWaecMode && !currentSet.waec_mode && isEditable());
     }
 
+    // The passage list with its pencil and bin is shown for WAEC sets too: cloze, comprehension and summary passages live
+    // there, and a teacher must be able to correct or remove one. This is separate from passagePanelOn(), which also
+    // controls attaching existing passages to questions and stays off in WAEC mode (WAEC has its own passage flow).
+    function passageManagerOn() {
+        return !!(currentSet && isEnglishSubject() && isEditable());
+    }
+
     function passageTitle(id) {
         var pm = (API.passages || []).find(function(p) { return parseInt(p.id) === parseInt(id); });
         return pm ? pm.title : ('Passage #' + id);
@@ -3406,7 +3420,7 @@ window.EduCBTQS = {
     // questions too, so the teacher is told how many first, and the server refuses when any of them is already submitted,
     // approved, in a paper or answered.
     function passageManagerHtml() {
-        if (!passagePanelOn()) return '';
+        if (!passageManagerOn()) return '';
         var subj = parseInt(subjectSel.value) || 0;
         var list = (API.passages || []).filter(function(p) { return !p.subject_id || parseInt(p.subject_id) === subj; });
         if (!list.length) return '';

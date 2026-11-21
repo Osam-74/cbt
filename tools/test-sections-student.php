@@ -18,6 +18,7 @@ $mk = function ( $type ) use ( $svc, $S, $SES, $TERM, $SUBJ, $LVL, $STAFF ) { $r
 $obj = $mk( 'objective' ); $theo = $mk( 'theory' );
 $opts = [ [ 'text' => 'A', 'is_correct' => true ], [ 'text' => 'B' ], [ 'text' => 'C' ], [ 'text' => 'D' ] ];
 
+$pr = $svc->create_passage( $S, [ 'title' => 'Student sections passage', 'body' => 'A reading text long enough for the cloze, comprehension and summary questions below.', 'subject_id' => $SUBJ ], $STAFF ); $PID = (int) ( $pr['id'] ?? 0 );
 // A realistic spread: several items in the sections that have several, in the order a teacher writes them.
 $plan = [ 'paper1:antonyms' => 3, 'paper1:synonyms' => 3, 'paper1:idioms' => 2, 'paper1:grammar' => 4, 'paper1:cloze' => 5,
           'paper2:essay' => 5, 'paper2:comprehension' => 1, 'paper2:summary' => 1, 'paper3:vowels' => 2, 'paper3:rhymes' => 2 ];
@@ -26,6 +27,7 @@ foreach ( $plan as $key => $n ) {
     for ( $i = 1; $i <= $n; $i++ ) {
         $theory = strpos( $key, 'paper2:' ) === 0;
         $d = $theory ? [ 'stem' => "$key #$i", 'marks' => 10, 'marking_guide' => 'g', 'section' => $key ] : [ 'stem' => "$key #$i", 'marks' => 1, 'options' => $opts, 'section' => $key ];
+        if ( preg_match( '/:(cloze|comprehension|summary)$/', $key ) ) { $d['passage_id'] = $PID; }
         $r = $svc->add_question( $S, $theory ? $theo : $obj, $d, $STAFF, true ); $id = (int) ( $r['question_id'] ?? $r['id'] ?? 0 );
         ok( "$key #$i saved", $id > 0, (string) ( $r['error'] ?? '' ) ); $ids[] = $id;
         if ( strpos( $key, ':cloze' ) ) { $cloze_ids[] = $id; } if ( strpos( $key, ':essay' ) ) { $essay_ids[] = $id; }
@@ -64,6 +66,7 @@ ok( '30 sittings: all 5 essay alternatives reach the student as essay choices', 
 
 $wpdb->query( "delete from {$P}attempts where session_token like 'sprobe%'" ); $wpdb->query( "delete from {$P}paper_questions where paper_id=$paper" ); $wpdb->query( "delete from {$P}exam_papers where id=$paper" );
 foreach ( [ $obj, $theo ] as $s ) { $wpdb->query( "delete o from {$P}question_options o join {$P}questions q on q.id=o.question_id where q.question_set_id=$s" ); $wpdb->query( "delete from {$P}questions where question_set_id=$s" ); $wpdb->query( "delete from {$P}question_sets where id=$s" ); }
+$wpdb->delete( "{$P}passages", [ 'id' => $PID ] );
 $wpdb->delete( "{$P}staff_assignments", [ 'id' => $aid ] );
 ok( 'cleanup: nothing left behind', (int) $wpdb->get_var( "select count(*) from {$P}question_sets where school_id=$S" ) === 0 && (int) $wpdb->get_var( "select count(*) from {$P}exam_papers where venue='SECTION-PROBE'" ) === 0 );
 echo "\n", ( $fail ? 'FAILED: ' : 'OK: ' ), "$pass passed, $fail failed\n";

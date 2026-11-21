@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.36.0
+Stable tag: 3.37.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,13 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.37.0 =
+- WAEC English passages can now be corrected or removed the same way as any other passage. In a WAEC set the Question Bank now shows the passage list with a pencil (change the title, instructions and text) and a bin (delete, with the same warning of how many questions go with it). Before this, these two buttons were missing in WAEC sets.
+- A passage you save from the Cloze, Comprehension or Summary screen now gets its pencil and bin straight away. Before, they only appeared after you reloaded the page.
+- WAEC Cloze, Comprehension and Summary questions must now have a passage. If you try to save one without it you are told: "Cloze, comprehension and summary questions are written about a passage. Choose or add the passage first." The same applies when you move a question into one of these sections, or take its passage off. The Cloze, Comprehension and Summary screens already add the passage for you, so writing questions the usual way is unchanged. This matches the school platform.
+- Questions already saved are not re-checked or changed, and other sections (such as Antonyms or Synonyms) need no passage.
+- Nothing is added to or removed from the database by the update. Existing passages, questions, papers and results are unchanged.
 
 = 3.36.0 =
 - Comprehension passages in the Question Bank can now be corrected or removed. Each passage in the list has a pencil to change its title, instructions and text, and a bin to delete it. The questions already written on a passage stay linked when it is edited.

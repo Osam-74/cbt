@@ -936,6 +936,7 @@ class QuestionController {
                 'no_correct_answer' => 'Mark which option is correct.',
                 'min_two_options'   => 'Give at least two options.',
                 'marks_required'    => 'Marks must be greater than zero.',
+                'passage_required'  => 'Cloze, comprehension and summary questions are written about a passage. Choose or add the passage first.',
                 'insert_failed'     => 'The database rejected the question. This usually means a pending schema update — deactivate and reactivate EduCBT Pro, then try again.',
             ];
 
@@ -1012,6 +1013,7 @@ class QuestionController {
                 'set_not_found'      => 'Question set not found.',
                 'question_not_found' => 'That question is not in this set.',
                 'passage_not_found'  => 'That passage was not found.',
+                'passage_required'   => 'Cloze, comprehension and summary questions are written about a passage. Choose or add the passage first.',
                 'no_correct_answer'  => 'Mark which option is correct.',
                 'min_two_options'    => 'Give at least two options.',
             ];

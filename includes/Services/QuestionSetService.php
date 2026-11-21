@@ -282,6 +282,11 @@ class QuestionSetService {
         if ( $passage_id && (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . Schema::table( 'passages' ) . " WHERE id = %d AND school_id = %d AND status = 'active'", $passage_id, $school_id ) ) !== $passage_id ) {
             return [ 'success' => false, 'error' => 'passage_not_found' ];
         }
+
+        if ( $this->passage_problem( $school_id, $set, sanitize_text_field( (string) ( $data['section'] ?? '' ) ), (int) $passage_id ) ) {
+            return [ 'success' => false, 'error' => 'passage_required' ];
+        }
+
         // A question written into a passage goes to the end of its reading order, so questions added one after
         // another keep the order they were written in (the student shuffle keeps a passage's questions in this order).
         $passage_position = 0;
@@ -495,6 +500,28 @@ class QuestionSetService {
     }
 
     /**
+     * A WAEC question in a section written about a text (cloze, comprehension, summary) must carry that text.
+     * Without it a cloze gap is shuffled as a loose question and a comprehension question reaches the student
+     * with nothing to read. Returns the error code, or null when the question is fine.
+     *
+     * Only a question being ADDED, MOVED into such a section, or having its passage REMOVED is judged: a row
+     * saved before this rule existed is never re-judged just because something else about it is edited.
+     */
+    private function passage_problem( int $school_id, array $set, string $section_key, int $passage_id ): ?string {
+        if ( $section_key === '' || $passage_id > 0 || empty( $set['waec_mode'] ) ) {
+            return null;
+        }
+
+        foreach ( \EduCBTPro\Services\WaecBlueprintService::sections_for( $school_id, (string) ( $set['delivery_mode'] ?? 'cbt' ), (string) ( $set['exam_type'] ?? 'objective' ) ) as $section ) {
+            if ( $section['key'] === $section_key ) {
+                return ! empty( $section['needs_passage'] ) ? 'passage_required' : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Update a question within a set.
      */
     public function update_question( int $school_id, int $set_id, int $question_id, array $data ): array {
@@ -571,6 +598,18 @@ class QuestionSetService {
             }
 
             $update['section'] = $wanted;
+        }
+        // Judge the passage rule only when this edit touches the section or the passage, using the question's
+        // stored value for whichever of the two is not being changed. An older row that is edited for some other
+        // reason (its wording, marks, options) is never re-judged.
+        if ( array_key_exists( 'section', $update ) || array_key_exists( 'passage_id', $update ) ) {
+            $current = $wpdb->get_row( $wpdb->prepare( "SELECT section, passage_id FROM {$questions} WHERE id = %d AND school_id = %d", $question_id, $school_id ), ARRAY_A );
+            $final_section = array_key_exists( 'section', $update ) ? (string) $update['section'] : (string) ( $current['section'] ?? '' );
+            $final_passage = array_key_exists( 'passage_id', $update ) ? (int) $update['passage_id'] : (int) ( $current['passage_id'] ?? 0 );
+
+            if ( $this->passage_problem( $school_id, $set, $final_section, $final_passage ) ) {
+                return [ 'success' => false, 'error' => 'passage_required' ];
+            }
         }
         if ( isset( $data['image_reference'] ) ) {
             $update['image_reference'] = esc_url_raw( (string) $data['image_reference'] );

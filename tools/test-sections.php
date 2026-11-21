@@ -21,6 +21,10 @@ $obj = $mk( 'objective', true ); $theo = $mk( 'theory', true );
 ok( 'WAEC objective and theory sets were created', $obj > 0 && $theo > 0 );
 $opts = [ [ 'text' => 'A', 'is_correct' => true ], [ 'text' => 'B' ], [ 'text' => 'C' ], [ 'text' => 'D' ] ];
 
+$pr = $svc->create_passage( $S, [ 'title' => 'Sections test passage', 'body' => 'A reading text long enough to be used by the cloze, comprehension and summary sections.', 'subject_id' => $SUBJ ], $STAFF );
+$PID = (int) ( $pr['id'] ?? 0 );
+ok( 'a passage was created for the sections that need one', $PID > 0, (string) ( $pr['error'] ?? '' ) );
+
 $sections = BP::all_sections( $S );
 ok( 'the blueprint has 14 sections', count( $sections ) === 14, (string) count( $sections ) );
 $qid = [];
@@ -28,6 +32,7 @@ foreach ( $sections as $sec ) {
     $key = $sec['key']; $is_theory = strpos( $key, 'paper2:' ) === 0; $set = $is_theory ? $theo : $obj;
     $data = $is_theory ? [ 'stem' => "essay for $key", 'marks' => 10, 'marking_guide' => "guide for $key", 'section' => $key, 'source_method' => 'manual' ]
                        : [ 'stem' => "item for $key", 'marks' => 1, 'options' => $opts, 'section' => $key, 'source_method' => 'manual' ];
+    if ( ! empty( $sec['needs_passage'] ) ) { $data['passage_id'] = $PID; }
     $r = $svc->add_question( $S, $set, $data, $STAFF, true );
     ok( "$key: saves", ! empty( $r['success'] ), (string) ( $r['error'] ?? '' ) );
     $id = (int) ( $r['question_id'] ?? $r['id'] ?? 0 ); $qid[ $key ] = $id;
@@ -62,6 +67,7 @@ ok( 'the cloze row is recognised by its section text', count( $cl ) === 1 );
 
 // Clean up everything made here, then prove it.
 foreach ( [ $obj, $theo ] as $s ) { $wpdb->query( "delete o from {$P}question_options o join {$P}questions q on q.id=o.question_id where q.question_set_id=$s" ); $wpdb->query( "delete from {$P}questions where question_set_id=$s" ); $wpdb->query( "delete from {$P}question_sets where id=$s" ); }
+$wpdb->delete( "{$P}passages", [ 'id' => $PID ] );
 $wpdb->delete( "{$P}staff_assignments", [ 'id' => $aid ] );
 ok( 'cleanup: nothing left behind', (int) $wpdb->get_var( "select count(*) from {$P}question_sets where school_id=$S" ) === 0 && (int) $wpdb->get_var( "select count(*) from {$P}staff_assignments where id=$aid" ) === 0 );
 echo "\n", ( $fail ? 'FAILED: ' : 'OK: ' ), "$pass passed, $fail failed\n";
