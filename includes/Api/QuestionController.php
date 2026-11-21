@@ -10,6 +10,7 @@ use EduCBTPro\Services\QuestionApprovalService;
 use EduCBTPro\Services\QuestionAuthoringService;
 use EduCBTPro\Services\QuestionBankService;
 use EduCBTPro\Services\QuestionSetService;
+use EduCBTPro\Services\TheoryChoice;
 use EduCBTPro\Services\AcademicYearService;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -572,6 +573,7 @@ class QuestionController {
         $waec_mode = (bool) ( $request->get_param( 'waec_mode' ) ?? false );
         // A theory set the students answer on paper: shown read only on screen, marks entered by the teacher.
         $theory_on_paper = $exam_type === 'theory' && (bool) ( $request->get_param( 'theory_on_paper' ) ?? false );
+        $theory_answer_count = TheoryChoice::normalise_answer_count( $request->get_param( 'theory_answer_count' ) );
 
         // Same resolution as the GET: level + department identify the set, class_id
         // is accepted and resolved so older links keep working.
@@ -716,6 +718,15 @@ class QuestionController {
                 $needs_reload = true;
             }
 
+            // How many theory questions each student answers: the same rule, adjustable until the set is handed in, and
+            // changed only by a request that carries it.
+            if ( $exam_type === 'theory' && $request->get_param( 'theory_answer_count' ) !== null
+                && (int) ( $set['theory_answer_count'] ?? 0 ) !== $theory_answer_count
+                && $service->set_theory_answer_count( $school_id, absint( $set['id'] ), $theory_answer_count )
+            ) {
+                $needs_reload = true;
+            }
+
             if ( $needs_reload ) {
                 $set = $service->find_set( $school_id, $session_id, $term_id, $subject_id, $level_id, $department_id, $exam_type, 0, $series_id, $waec_mode );
             }
@@ -726,6 +737,13 @@ class QuestionController {
             $set['delivery_mode'] = (string) ( $set['delivery_mode'] ?? 'cbt' );
             $set['waec_mode']     = (int) ( $set['waec_mode'] ?? 0 );
             $set['theory_on_paper'] = (int) ( $set['theory_on_paper'] ?? 0 );
+            $set['theory_answer_count'] = (int) ( $set['theory_answer_count'] ?? 0 );
+            if ( $exam_type === 'theory' ) {
+                $tally = $service->theory_tally( absint( $set['id'] ) );
+                $set['theory_written']    = $tally['written'];
+                $set['theory_compulsory'] = $tally['compulsory'];
+                $set['theory_notice']     = TheoryChoice::notice( $set['theory_answer_count'], $tally['compulsory'] );
+            }
         }
 
         return [
@@ -916,6 +934,8 @@ class QuestionController {
             'difficulty'    => sanitize_key( (string) ( $request->get_param( 'difficulty' ) ?? 'medium' ) ),
             'passage_id'    => absint( $request->get_param( 'passage_id' ) ?? 0 ),
             'stem_image_id' => (string) ( $request->get_param( 'stem_image_id' ) ?? '' ),
+            // Theory only: every student gets this question.
+            'is_compulsory' => ! empty( $request->get_param( 'is_compulsory' ) ) ? 1 : 0,
         ];
 
         $scope      = new Scope();
@@ -992,6 +1012,11 @@ class QuestionController {
         $section = $request->get_param( 'section' );
         if ( $section !== null ) {
             $data['section'] = (string) $section;
+        }
+
+        // Only a request that actually carries the tick changes it, so an older client cannot clear it by accident.
+        if ( $request->get_param( 'is_compulsory' ) !== null ) {
+            $data['is_compulsory'] = ! empty( $request->get_param( 'is_compulsory' ) ) ? 1 : 0;
         }
 
         foreach ( [ 'explanation', 'marking_guide' ] as $key ) {
@@ -1116,6 +1141,10 @@ class QuestionController {
                     'min'       => absint( $result['min'] ?? 0 ),
                     'count'     => absint( $result['count'] ?? 0 ),
                 ];
+            }
+
+            if ( $result['error'] === 'theory_choice' ) {
+                return new \WP_Error( 'educbt_theory_choice', (string) ( $result['message'] ?? 'Check how many theory questions each student answers.' ), [ 'status' => 400 ] );
             }
 
             $msg = $result['error'] === 'wrong_status' ? 'This set cannot be submitted in its current status.'

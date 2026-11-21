@@ -508,6 +508,12 @@ window.EduCBTQS = {
             </label>
             <span class="educbt-muted" style="font-size:.72rem;margin-left:24px">You still set and submit the questions here. Students read them on screen, write their answers on paper, and you record the marks afterwards.</span>
         </div>
+        <div id="qs-answers-wrap" style="min-width:230px;max-width:340px;display:none;flex-direction:column;justify-content:flex-end;padding-bottom:2px">
+            <label for="qs-theory-answers" style="font-size:.85rem;font-weight:500">How many theory questions does each student answer?</label>
+            <input type="number" id="qs-theory-answers" min="0" step="1" inputmode="numeric" placeholder="0 = all of them" style="max-width:170px">
+            <span class="educbt-muted" style="font-size:.72rem">Write as many questions as you like. Leave it at 0 and every student gets all of them. Tick <strong>Compulsory</strong> on a question to make sure every student gets it.</span>
+            <span id="qs-answers-note" style="display:none;font-size:.78rem;color:#92400e;margin-top:4px"></span>
+        </div>
     </div>
 </div>
 
@@ -840,6 +846,8 @@ window.EduCBTQS = {
     var currentWaecMode = false;
     var paperCheckbox = el('qs-theory-paper');
     var currentTheoryOnPaper = false;
+    var answersInput = el('qs-theory-answers');
+    var currentTheoryAnswers = 0;
     var writtenModal = el('qs-written-modal');
     var pendingModeSwitch = null;
 
@@ -963,6 +971,7 @@ window.EduCBTQS = {
                 delivery_mode: currentDeliveryMode,
                 waec_mode: currentWaecMode,
                 theory_on_paper: currentTheoryOnPaper ? 1 : 0,
+                theory_answer_count: currentTheoryAnswers,
             }).then(function(r) {
                 if (r.success) currentSet = r.set;
             });
@@ -1038,6 +1047,7 @@ window.EduCBTQS = {
 
         paperCheckbox.checked = currentTheoryOnPaper;
         paperCheckbox.disabled = !!(currentSet && !isEditable());
+        refreshAnswersVisibility();
     }
 
     if (paperCheckbox) {
@@ -1054,12 +1064,69 @@ window.EduCBTQS = {
                 delivery_mode: currentDeliveryMode,
                 waec_mode: currentWaecMode,
                 theory_on_paper: currentTheoryOnPaper ? 1 : 0,
+                theory_answer_count: currentTheoryAnswers,
             }).then(function(r) {
                 if (r && r.success && r.set) {
                     currentSet = r.set;
                     currentTheoryOnPaper = !!parseInt(r.set.theory_on_paper || 0);
                 }
                 refreshPaperVisibility();
+            });
+        });
+    }
+
+    // How many theory questions each student answers. Like the on-paper choice it only applies to a computer-based theory
+    // set, and it is locked once the set is handed in. The note appears when more questions are ticked compulsory than
+    // each student answers: compulsory always wins, and the teacher should know their number will not be the one students get.
+    function refreshAnswersVisibility() {
+        var wrap = el('qs-answers-wrap');
+        if (!wrap || !answersInput) return;
+
+        var applies = currentExamType === 'theory' && currentDeliveryMode !== 'written';
+        wrap.style.display = applies ? 'flex' : 'none';
+
+        if (!applies) { return; }
+
+        answersInput.value = currentTheoryAnswers > 0 ? String(currentTheoryAnswers) : '';
+        answersInput.disabled = !!(currentSet && !isEditable());
+
+        var note = el('qs-answers-note');
+        var written = (currentQuestions || []).filter(function(q) { return q.question_type === 'theory'; }).length;
+        var ticked = (currentQuestions || []).filter(function(q) { return q.question_type === 'theory' && parseInt(q.is_compulsory || 0); }).length;
+        var msg = '';
+
+        if (currentTheoryAnswers > 0 && ticked > currentTheoryAnswers) {
+            msg = ticked + ' questions are ticked compulsory, but each student answers ' + currentTheoryAnswers + '. Every student will get all ' + ticked + ' compulsory questions.';
+        } else if (currentTheoryAnswers > 0 && written > 0 && currentTheoryAnswers > written) {
+            msg = 'Each student answers ' + currentTheoryAnswers + ', but only ' + written + ' question' + (written === 1 ? ' is' : 's are') + ' written so far. Write more before you submit.';
+        }
+
+        if (note) { note.textContent = msg; note.style.display = msg ? '' : 'none'; }
+    }
+
+    if (answersInput) {
+        answersInput.addEventListener('change', function() {
+            var n = parseInt(this.value, 10);
+            currentTheoryAnswers = (isFinite(n) && n > 0) ? Math.min(n, 1000) : 0;
+            refreshAnswersVisibility();
+            if (!currentSet) { return; }   // not saved yet: it is sent with the set when the first question creates it
+
+            apiCall('POST', 'question-sets', {
+                subject_id: parseInt(subjectSel.value),
+                level_id: currentScope().level_id,
+                department_id: currentScope().department_id,
+                exam_type: currentExamType,
+                default_marks: parseFloat(marksInput.value),
+                delivery_mode: currentDeliveryMode,
+                waec_mode: currentWaecMode,
+                theory_on_paper: currentTheoryOnPaper ? 1 : 0,
+                theory_answer_count: currentTheoryAnswers,
+            }).then(function(r) {
+                if (r && r.success && r.set) {
+                    currentSet = r.set;
+                    currentTheoryAnswers = parseInt(r.set.theory_answer_count || 0) || 0;
+                }
+                refreshAnswersVisibility();
             });
         });
     }
@@ -1217,6 +1284,8 @@ window.EduCBTQS = {
                 currentSet = r.set;
                 currentQuestions = r.questions || [];
                 currentTheoryOnPaper = !!(r.set && parseInt(r.set.theory_on_paper || 0));
+                currentTheoryAnswers = r.set ? (parseInt(r.set.theory_answer_count || 0) || 0) : 0;
+                refreshAnswersVisibility();
                 if (r.set && r.set.delivery_mode) {
                     currentDeliveryMode = r.set.delivery_mode;
                     setDeliveryModeUI(currentDeliveryMode);
@@ -1268,6 +1337,7 @@ window.EduCBTQS = {
             delivery_mode: currentDeliveryMode,
             waec_mode: currentWaecMode,
             theory_on_paper: currentTheoryOnPaper ? 1 : 0,
+                theory_answer_count: currentTheoryAnswers,
         }).then(function(r) {
             if (r && r.success) { currentSet = r.set; cb(currentSet); return currentSet; }
 
@@ -2401,6 +2471,7 @@ window.EduCBTQS = {
             html += '</div>';
             html += '<div><label class="educbt-muted" style="font-size:.8rem">Marking Guide / Model Answer (markers only)</label>';
             html += '<textarea id="qe-guide" class="educbt-input" rows="2" style="width:100%;margin-top:3px" placeholder="What a correct answer should contain…"></textarea></div>';
+            html += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:.85rem;font-weight:500;cursor:pointer;margin-top:8px"><input type="checkbox" id="qe-compulsory" style="width:auto;margin-top:3px"><span>Compulsory <span class="educbt-muted" style="font-weight:400">(every student gets this question)</span></span></label>';
         } else {
             // Short options sit side by side, the way WAEC prints them; full
             // sentences stack. A four-across grid of one-word options is far quicker
@@ -2712,6 +2783,8 @@ window.EduCBTQS = {
         } else {
             const guide = el('qe-guide');
             if (guide) data.marking_guide = guide.value.trim();
+            const compulsoryBox = el('qe-compulsory');
+            data.is_compulsory = (compulsoryBox && compulsoryBox.checked) ? 1 : 0;
             // Sub-questions
             const subContainer = el('qe-sub-items');
             if (subContainer && subContainer.style.display !== 'none') {
@@ -2778,6 +2851,8 @@ window.EduCBTQS = {
         if (explanation) explanation.value = '';
         const guide = el('qe-guide');
         if (guide) guide.value = '';
+        const compulsoryReset = el('qe-compulsory');
+        if (compulsoryReset) compulsoryReset.checked = false;
         document.querySelectorAll('.qe-opt').forEach(function(inp) { inp.value = ''; });
         document.querySelectorAll('input[name="qe-correct"]').forEach(function(r) { r.checked = false; });
 
@@ -3634,6 +3709,9 @@ window.EduCBTQS = {
                 totalMarks += q.sub_items.reduce(function(s, sub) { return s + (parseFloat(sub.marks) || 0); }, 0);
             }
             html += '<span class="educbt-pill" style="font-size:.7rem">' + totalMarks + ' marks</span>';
+            if (!isObj && parseInt(q.is_compulsory || 0)) {
+                html += '<span class="educbt-pill" style="font-size:.7rem;background:#fff4e0;color:#92400e;border:1px solid #f0c77a;font-weight:700">Compulsory</span>';
+            }
             html += '</div>';
             html += '<p style="margin:0 0 6px">' + esc(q.question_text || q.stem || '') + '</p>';
 
@@ -3707,6 +3785,7 @@ window.EduCBTQS = {
         });
 
         list.innerHTML = html;
+        refreshAnswersVisibility();
 
         // Wire up actions
         if (editable) {
@@ -3932,6 +4011,7 @@ window.EduCBTQS = {
             html += '</div>';
             html += '<label class="educbt-muted" style="font-size:.8rem">Marking Guide / Model Answer (markers only)</label>';
             html += '<textarea class="educbt-input qs-edit-guide" rows="2" style="width:100%;margin-bottom:6px">' + esc(q.marking_guide || '') + '</textarea>';
+            html += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:.85rem;font-weight:500;cursor:pointer;margin-bottom:6px"><input type="checkbox" class="qs-edit-compulsory" style="width:auto;margin-top:3px"' + (parseInt(q.is_compulsory || 0) ? ' checked' : '') + '><span>Compulsory <span class="educbt-muted" style="font-weight:400">(every student gets this question)</span></span></label>';
         }
 
         // For objective: Marks + Save/Cancel at the bottom
@@ -4063,6 +4143,8 @@ window.EduCBTQS = {
 
             if (!isObj) {
                 data.marking_guide = card.querySelector('.qs-edit-guide').value;
+                var editCompulsory = card.querySelector('.qs-edit-compulsory');
+                if (editCompulsory) { data.is_compulsory = editCompulsory.checked ? 1 : 0; }
                 data.sub_items = editSubs.filter(function(s) { return s.text.trim() !== ''; });
             }
             if (isObj) {
@@ -4263,6 +4345,8 @@ window.EduCBTQS = {
                 currentSet = r.set;
                 currentQuestions = r.questions || [];
                 currentTheoryOnPaper = !!(r.set && parseInt(r.set.theory_on_paper || 0));
+                currentTheoryAnswers = r.set ? (parseInt(r.set.theory_answer_count || 0) || 0) : 0;
+                refreshAnswersVisibility();
                 if (r.set && r.set.delivery_mode) {
                     currentDeliveryMode = r.set.delivery_mode;
                     setDeliveryModeUI(currentDeliveryMode);

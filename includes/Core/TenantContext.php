@@ -898,6 +898,8 @@ $this->ensure_column( $students_table, 'registration_number', "ALTER TABLE {$stu
         // groups its children (1A, 1B, 1C) which point back to it via parent_id.
         $this->ensure_column( $questions_table, 'parent_id', "ALTER TABLE {$questions_table} ADD COLUMN parent_id bigint(20) unsigned DEFAULT NULL AFTER question_type" );
         $this->ensure_column( $questions_table, 'part_label', "ALTER TABLE {$questions_table} ADD COLUMN part_label varchar(10) DEFAULT '' AFTER parent_id" );
+        // A theory question the teacher has made compulsory goes on every student's paper (see AttemptService).
+        $this->ensure_column( $questions_table, 'is_compulsory', "ALTER TABLE {$questions_table} ADD COLUMN is_compulsory tinyint(1) NOT NULL DEFAULT 0" );
         $this->ensure_index( $questions_table, 'parent', "ALTER TABLE {$questions_table} ADD KEY parent (parent_id)" );
 
         // Exam papers: store the intended objective question count separately

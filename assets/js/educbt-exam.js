@@ -34,6 +34,7 @@
         pending: 0,
         isFullscreen: false,
         theoryOnPaper: false,    // theory is read only here and answered on paper
+        theoryAnswer: 0,         // how many theory questions THIS student answers (the teacher's choice); 0 = every one they are given
         theoryMin: (typeof cfg.theoryMin === "number" ? cfg.theoryMin : 4) // minimum theory questions the student must answer
     };
 
@@ -544,9 +545,36 @@
         el.options.appendChild(wrap);
     }
 
+    /* The instruction for a theory question, shown the same way whether the student types the answer or reads it and
+       answers on paper: how many theory questions to answer, and whether THIS one is compulsory. It says what the
+       teacher chose and nothing else, and it never hints at the questions other students were given. */
+    function appendTheoryBanner(q) {
+        var total = state.theoryQuestions.length;
+        var lines = [];
+
+        if (q.compulsory) {
+            lines.push('<strong class="exam-compulsory">Compulsory</strong> This question is compulsory. Every student must answer it.');
+        }
+
+        if (state.theoryAnswer > 0) {
+            lines.push(state.theoryAnswer === 1
+                ? 'Answer <strong>1</strong> theory question.'
+                : 'Answer <strong>all ' + state.theoryAnswer + '</strong> of the theory questions on this paper.');
+        }
+
+        if (!lines.length) { return; }
+
+        var box = document.createElement('div');
+        box.className = 'exam-theory-rule' + (q.compulsory ? ' is-compulsory' : '');
+        box.setAttribute('role', 'note');
+        box.innerHTML = lines.map(function (l) { return '<p>' + l + '</p>'; }).join('');
+        el.options.appendChild(box);
+    }
+
     /* Theory that is answered on paper. The question (and any sub-parts) is shown to read, with
        its marks, and no answer box exists at all: there is nothing to type into and nothing to lose. */
     function renderTheoryReadOnly(q) {
+        appendTheoryBanner(q);
         var note = document.createElement('div');
         note.className = 'exam-paper-note';
         note.setAttribute('role', 'note');
@@ -599,6 +627,8 @@
         }
 
 
+        appendTheoryBanner(q);
+
         // An essay section is a CHOICE, not a list of questions to work through.
         // WAEC sets five topics and the candidate answers one. Presenting them as
         // five separate questions with five answer boxes invites a student to start
@@ -633,7 +663,7 @@
         parentLabel.className = 'exam-theory-part__label';
         parentLabel.textContent = 'Main question';
         parentWrap.appendChild(parentLabel);
-        parentWrap.appendChild(createAnswerBox(q, 'main', parentWrap, locked));
+        createAnswerBox(q, 'main', parentWrap, locked);
         el.options.appendChild(parentWrap);
         q.children.forEach(function (child, ci) {
             var partWrap = document.createElement('div');
@@ -674,7 +704,7 @@
                 partWrap.appendChild(marksEl);
             }
 
-            partWrap.appendChild(createAnswerBox(child, labelText, partWrap, locked));
+            createAnswerBox(child, labelText, partWrap, locked);
             el.options.appendChild(partWrap);
         });
     }
@@ -716,6 +746,8 @@
         hint.className = 'educbt-muted';
         hint.style.cssText = 'margin-top:6px;font-size:12px';
         hint.textContent = locked ? 'This question is locked.' : 'Your answer saves automatically.';
+        // The box goes in first, then its hint, so every caller gets a working answer area without having to remember to add it.
+        container.appendChild(box);
         container.appendChild(hint);
 
         return box;
@@ -1009,6 +1041,7 @@
         state.passages = data.passages || {};
         state.answers = {};
         state.theoryOnPaper = !!data.theory_on_paper;
+        state.theoryAnswer = parseInt(data.theory_answer || 0, 10) || 0;
 
         Object.keys(data.answers || {}).forEach(function (qid) {
             state.answers[parseInt(qid, 10)] = data.answers[qid];

@@ -673,6 +673,31 @@ class Migrations {
                 }
             }
         } );
+
+        // 13.1.0 (plugin 3.38.0) — The teacher decides how many theory questions each student answers, and which theory
+        // questions every student must get.
+        //
+        // Three columns are added, each only when missing, each defaulting to 0, so every question, set and paper that
+        // already exists behaves exactly as before (0 = "every student gets every theory question", which is what the
+        // plugin did until now). Nothing is read, changed or removed.
+        //   questions.is_compulsory           1 = every student's paper carries this theory question
+        //   question_sets.theory_answer_count how many theory questions each student answers (0 = all of them)
+        //   exam_papers.theory_answer_count   the same number, copied onto the paper when it is built
+        $manager->register( '13.1.0', static function ( $wpdb ): void {
+            $questions = $wpdb->prefix . 'educbt_questions';
+
+            if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$questions} LIKE 'is_compulsory'" ) ) ) {
+                $wpdb->query( "ALTER TABLE {$questions} ADD COLUMN is_compulsory tinyint(1) NOT NULL DEFAULT 0" );
+            }
+
+            foreach ( [ 'exam_papers' => 'theory_on_paper', 'question_sets' => 'theory_on_paper' ] as $name => $after ) {
+                $table = \EduCBTPro\Core\Schema::table( $name );
+
+                if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$table} LIKE 'theory_answer_count'" ) ) ) {
+                    $wpdb->query( "ALTER TABLE {$table} ADD COLUMN theory_answer_count int(11) NOT NULL DEFAULT 0 AFTER {$after}" );
+                }
+            }
+        } );
     }
 
 }

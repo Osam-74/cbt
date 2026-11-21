@@ -354,6 +354,11 @@ label[for="exam-code"]{font-size:13px;font-weight:600;color:var(--forest-dark);d
     display:flex;align-items:center;gap:8px;
 }
 .exam-lock-notice__icon{font-size:16px;}
+.exam-theory-rule{margin:0 0 14px;padding:12px 14px;border-radius:10px;background:#eef4ff;border:1px solid #c7d8f7;color:#16325c;font-size:14px;line-height:1.5;}
+.exam-theory-rule p{margin:0;}
+.exam-theory-rule p + p{margin-top:6px;}
+.exam-theory-rule.is-compulsory{background:#fff4e0;border-color:#f0c77a;color:#5a3a00;}
+.exam-compulsory{display:inline-block;margin-right:8px;padding:2px 9px;border-radius:999px;background:#b45309;color:#fff;font-size:12px;letter-spacing:.04em;text-transform:uppercase;}
 
 /* Integrity warning banner shown when student right-clicks or switches tabs */
 .exam-integrity-warning{

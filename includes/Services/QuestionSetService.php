@@ -239,7 +239,7 @@ class QuestionSetService {
         $numbers = [
             'question_set_id' => '%d', 'school_id' => '%d', 'subject_id' => '%d', 'created_by_staff' => '%d',
             'passage_id' => '%d', 'passage_position' => '%d', 'sequence' => '%d', 'parent_id' => '%d',
-            'marks' => '%f',
+            'marks' => '%f', 'is_compulsory' => '%d',
         ];
 
         return array_map( static fn( string $c ): string => $numbers[ $c ] ?? '%s', $columns );
@@ -344,6 +344,11 @@ class QuestionSetService {
         // Theory questions: save marking guide.
         if ( $question_type === 'theory' ) {
             $insert_data['marking_guide'] = wp_kses_post( (string) ( $data['marking_guide'] ?? '' ) );
+        }
+
+        // Compulsory: every student gets this theory question. Only a theory question can carry the tick.
+        if ( $question_type === 'theory' ) {
+            $insert_data['is_compulsory'] = ! empty( $data['is_compulsory'] ) ? 1 : 0;
         }
 
         // Each column gets its own format, looked up BY NAME. The old hand-counted list drifted by one slot, so a
@@ -566,6 +571,11 @@ class QuestionSetService {
         }
         if ( isset( $data['marking_guide'] ) ) {
             $update['marking_guide'] = wp_kses_post( (string) $data['marking_guide'] ) ?: null;
+        }
+        // The compulsory tick can be changed for as long as the set is still the teacher's to edit (this method
+        // already refuses a locked set above). Only a theory question can carry it.
+        if ( array_key_exists( 'is_compulsory', $data ) && (string) ( $set['exam_type'] ?? '' ) === 'theory' ) {
+            $update['is_compulsory'] = ! empty( $data['is_compulsory'] ) ? 1 : 0;
         }
         if ( isset( $data['difficulty'] ) ) {
             $update['difficulty'] = sanitize_key( (string) $data['difficulty'] );
@@ -1082,6 +1092,11 @@ class QuestionSetService {
                 ];
             }
 
+            $choice_problem = $this->theory_choice_problem( $set );
+            if ( $choice_problem !== '' ) {
+                return [ 'success' => false, 'error' => 'theory_choice', 'message' => $choice_problem ];
+            }
+
             $table = Schema::table( 'question_sets' );
             $wpdb->update(
                 $table,
@@ -1135,6 +1150,12 @@ class QuestionSetService {
             // Already-submitted siblings are left alone rather than re-submitted.
             if ( in_array( $candidate['status'], [ 'draft', 'returned' ], true ) ) {
                 $pending[] = $candidate;
+
+                // A theory half cannot be handed in promising each student more questions than were written.
+                $choice_problem = $this->theory_choice_problem( $candidate );
+                if ( $choice_problem !== '' ) {
+                    return [ 'success' => false, 'error' => 'theory_choice', 'message' => $choice_problem ];
+                }
             }
         }
 
@@ -1467,6 +1488,75 @@ class QuestionSetService {
     }
 
     /**
+     * The plain-words reason a theory set cannot be handed in with the number of answers the teacher chose, or ''.
+     *
+     * @param array<string,mixed> $set
+     */
+    private function theory_choice_problem( array $set ): string {
+        if ( (string) ( $set['exam_type'] ?? '' ) !== 'theory' ) {
+            return '';
+        }
+
+        $tally = $this->theory_tally( absint( $set['id'] ) );
+
+        return TheoryChoice::problem( absint( $set['theory_answer_count'] ?? 0 ), $tally['written'], $tally['compulsory'] );
+    }
+
+    /**
+     * How many theory questions each student answers (0 = every one of them, as before).
+     *
+     * Chosen by the subject teacher while writing and handing in, so, like the on-paper choice, it can only change while
+     * the set is still with its teacher. Only a theory set carries it.
+     */
+    public function set_theory_answer_count( int $school_id, int $set_id, int $count ): bool {
+        global $wpdb;
+
+        $table = Schema::table( 'question_sets' );
+
+        $set = $wpdb->get_row(
+            $wpdb->prepare( "SELECT exam_type, status FROM {$table} WHERE id = %d AND school_id = %d", $set_id, $school_id ),
+            ARRAY_A
+        );
+
+        if ( ! $set || (string) $set['exam_type'] !== 'theory' || ! $this->is_editable_status( (string) $set['status'] ) ) {
+            return false;
+        }
+
+        $updated = $wpdb->update(
+            $table,
+            [ 'theory_answer_count' => TheoryChoice::normalise_answer_count( $count ) ],
+            [ 'id' => $set_id, 'school_id' => $school_id ],
+            [ '%d' ],
+            [ '%d', '%d' ]
+        );
+
+        return $updated !== false;
+    }
+
+    /**
+     * The numbers the teacher needs to judge the choice: whole theory questions written, and how many are compulsory.
+     *
+     * @return array{written:int,compulsory:int}
+     */
+    public function theory_tally( int $set_id ): array {
+        global $wpdb;
+
+        $questions = $wpdb->prefix . 'educbt_questions';
+
+        $row = $wpdb->get_row(
+            $wpdb->prepare(
+                "SELECT COUNT(*) AS written, COALESCE(SUM(is_compulsory), 0) AS compulsory
+                 FROM {$questions}
+                 WHERE question_set_id = %d AND question_type = 'theory' AND (parent_id IS NULL OR parent_id = 0)",
+                $set_id
+            ),
+            ARRAY_A
+        );
+
+        return [ 'written' => (int) ( $row['written'] ?? 0 ), 'compulsory' => (int) ( $row['compulsory'] ?? 0 ) ];
+    }
+
+    /**
      * Public wrapper for is_editable() — callers outside this class (e.g. the
      * REST controller deciding whether a forced delivery mode may still patch
      * an existing set) need the same rule without duplicating it.
@@ -1728,6 +1818,7 @@ class QuestionSetService {
             'delivery_mode'   => (string) ( $row['delivery_mode'] ?? 'cbt' ),
             'waec_mode'       => (int) ( $row['waec_mode'] ?? 0 ),
             'theory_on_paper' => (int) ( $row['theory_on_paper'] ?? 0 ),
+            'theory_answer_count' => (int) ( $row['theory_answer_count'] ?? 0 ),
             'series_id'       => absint( $row['series_id'] ?? 0 ),
             'teacher_id'      => absint( $row['teacher_id'] ),
             'default_marks'   => (float) $row['default_marks'],

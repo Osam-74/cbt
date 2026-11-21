@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.37.0
+Stable tag: 3.38.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,15 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.38.0 =
+- Theory questions: the teacher now decides how many theory questions each student answers. In the Question Bank, on a theory set, a new box "How many theory questions does each student answer?" sets it (leave it empty or 0 and every student answers every question, exactly as before).
+- A theory question can be ticked Compulsory when it is added or edited. Every student is given every compulsory question, then the rest of their number is made up with a random pick from the other questions, so students on the same paper do not all get the same ones. Questions always appear in the order the teacher wrote them.
+- If more questions are ticked compulsory than students answer, every ticked question is still given, and the teacher is told so on the page. A set cannot be handed in with fewer theory questions written than students are asked to answer.
+- Students see "Answer all N of the theory questions on this paper" and a Compulsory note on the questions that are, whether they type their answers or answer on paper.
+- Results: a student is marked out of the theory questions they were actually given, so a student who was dealt 3 of 5 is no longer left "incomplete" waiting for 2 questions they never saw. For theory answered on paper, the teacher is asked for marks only on the questions that student was given.
+- Fixed: on a paper where theory is typed, a theory question with no sub-parts did not show a box to type the answer in. It does now. (Questions with parts, and essay questions, were not affected.)
+- Database: three columns are added (a Compulsory flag on each question, and the number to answer on each theory set and on each paper), both defaulting to 0 so that existing sets, papers and results behave exactly as before. Nothing is removed or rewritten.
 
 = 3.37.0 =
 - WAEC English passages can now be corrected or removed the same way as any other passage. In a WAEC set the Question Bank now shows the passage list with a pencil (change the title, instructions and text) and a bin (delete, with the same warning of how many questions go with it). Before this, these two buttons were missing in WAEC sets.

@@ -217,7 +217,11 @@ class GradingWorker {
                      WHERE parent_id IS NOT NULL AND parent_id > 0
                      GROUP BY parent_id
                  ) children ON children.parent_id = pq.question_id
-                 WHERE pq.paper_id = %d",
+                 WHERE pq.paper_id = %d" . \EduCBTPro\Services\TheoryChoice::dealt_restriction(
+                    $wpdb->get_var( $wpdb->prepare( 'SELECT theory_answer_count FROM ' . Schema::table( 'exam_papers' ) . ' WHERE id = %d', absint( $attempt['paper_id'] ) ) ),
+                    $attempt['question_order'] ?? '',
+                    'pq.question_id'
+                ),
                 absint( $attempt['paper_id'] )
             )
         );

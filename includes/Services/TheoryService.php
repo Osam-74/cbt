@@ -134,7 +134,71 @@ class TheoryService {
             )
         );
 
+        $this->drop_undealt_blank_rows( $school_id, $paper_id );
+
         return max( 0, (int) $wpdb->rows_affected );
+    }
+
+    /**
+     * When the teacher chose how many theory questions each student answers, a student is only dealt some of the paper's
+     * theory questions. The blank rows created above cover every theory question for every student, so remove the blank
+     * ones for questions this student was not dealt, or the teacher would be asked to mark work that was never set.
+     *
+     * Only rows that are still blank and unmarked are touched, and only on a paper that uses a chosen number; every other
+     * paper is left exactly as it was.
+     */
+    private function drop_undealt_blank_rows( int $school_id, int $paper_id ): void {
+        global $wpdb;
+
+        $chosen = (int) $wpdb->get_var(
+            $wpdb->prepare( 'SELECT theory_answer_count FROM ' . Schema::table( 'exam_papers' ) . ' WHERE id = %d AND school_id = %d', $paper_id, $school_id )
+        );
+
+        if ( $chosen <= 0 ) {
+            return;
+        }
+
+        $answers   = Schema::table( 'attempt_answers' );
+        $attempts  = Schema::table( 'attempts' );
+        $questions = $wpdb->prefix . 'educbt_questions';
+
+        $rows = (array) $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT id, question_order FROM {$attempts} WHERE paper_id = %d AND school_id = %d AND status IN ('submitted', 'graded')",
+                $paper_id,
+                $school_id
+            ),
+            ARRAY_A
+        );
+
+        foreach ( $rows as $attempt ) {
+            $order = json_decode( (string) $attempt['question_order'], true );
+
+            if ( ! is_array( $order ) || ! $order ) {
+                continue;
+            }
+
+            $ids = implode( ',', array_values( array_unique( array_filter( array_map( 'intval', $order ) ) ) ) );
+
+            if ( $ids === '' ) {
+                continue;
+            }
+
+            // A blank, unmarked theory answer whose question (or whose parent question) is not in this student's order.
+            $wpdb->query(
+                $wpdb->prepare(
+                    "DELETE a FROM {$answers} a
+                     INNER JOIN {$questions} q ON q.id = a.question_id AND q.question_type = %s
+                     WHERE a.attempt_id = %d AND a.school_id = %d
+                       AND a.is_correct IS NULL AND (a.answer_text IS NULL OR a.answer_text = '')
+                       AND a.question_id NOT IN ({$ids})
+                       AND (q.parent_id IS NULL OR q.parent_id = 0 OR q.parent_id NOT IN ({$ids}))",
+                    QuestionBankService::TYPE_THEORY,
+                    absint( $attempt['id'] ),
+                    $school_id
+                )
+            );
+        }
     }
 
     /**
@@ -471,7 +535,11 @@ class TheoryService {
                      WHERE parent_id IS NOT NULL AND parent_id > 0
                      GROUP BY parent_id
                  ) children ON children.parent_id = pq.question_id
-                 WHERE pq.paper_id = %d",
+                 WHERE pq.paper_id = %d" . TheoryChoice::dealt_restriction(
+                    $wpdb->get_var( $wpdb->prepare( 'SELECT theory_answer_count FROM ' . Schema::table( 'exam_papers' ) . ' WHERE id = %d', absint( $attempt['paper_id'] ) ) ),
+                    $attempt['question_order'] ?? '',
+                    'pq.question_id'
+                ),
                 absint( $attempt['paper_id'] )
             )
         );

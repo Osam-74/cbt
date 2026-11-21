@@ -394,6 +394,8 @@ class ExamController {
             'answers'       => $payload['answers'],
             'timer'         => $payload['timer'],
             'theory_on_paper' => ! empty( $payload['theory_on_paper'] ),
+            // How many theory questions this student answers (0 = every one they are given). The exam screen shows it.
+            'theory_answer' => absint( $payload['theory_answer'] ?? 0 ),
         ];
     }
 

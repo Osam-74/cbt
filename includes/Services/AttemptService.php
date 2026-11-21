@@ -181,7 +181,7 @@ class AttemptService {
 
         $rows = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT q.id, q.passage_id, q.passage_position, q.question_type, q.parent_id, q.section
+                "SELECT q.id, q.passage_id, q.passage_position, q.question_type, q.parent_id, q.section, q.is_compulsory
                  FROM {$paper_questions} pq
                  INNER JOIN {$questions} q ON q.id = pq.question_id
                  WHERE pq.paper_id = %d AND pq.school_id = %d
@@ -232,6 +232,16 @@ class AttemptService {
                 continue;
             }
             $standalone_theory[] = $row;
+        }
+
+        // How many theory questions each student answers is the teacher's choice (0 = every one of them, as always).
+        // Every compulsory question is always dealt; the rest of the places are a random draw, and the student reads
+        // them in the order they were written. Sub-questions (1A, 1B...) are not drawn on their own: they follow their
+        // parent, which is what was dealt.
+        $theory_answer_count = absint( $paper['theory_answer_count'] ?? 0 );
+        if ( $theory_answer_count > 0 ) {
+            $dealt              = array_flip( TheoryChoice::draw( $standalone_theory, $theory_answer_count ) );
+            $standalone_theory  = array_values( array_filter( $standalone_theory, static fn( array $r ): bool => isset( $dealt[ absint( $r['id'] ) ] ) ) );
         }
 
         // The pool may contain MORE objective questions than each student
@@ -334,7 +344,7 @@ class AttemptService {
 
         $rows = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT id, question_text, image_reference, question_type, marks, passage_id, parent_id, part_label, section
+                "SELECT id, question_text, image_reference, question_type, marks, passage_id, parent_id, part_label, section, is_compulsory
                  FROM {$questions} WHERE id IN ({$placeholders})",
                 $order
             ),
@@ -423,6 +433,12 @@ class AttemptService {
                 'options'    => $choices,
             ];
 
+            // The teacher made this theory question compulsory: every student has it. Shown on screen, in the typed
+            // and the read-only (on paper) modes alike, so a student knows it cannot be skipped.
+            if ( $q_type === 'theory' ) {
+                $item['compulsory'] = ! empty( $question['is_compulsory'] );
+            }
+
             // For theory questions, attach any sub-questions (1A, 1B, 1C…).
             // These render together on one screen as a group.
             if ( $q_type === 'theory' && ! empty( $children_by_parent[ $question_id ] ) ) {
@@ -448,7 +464,32 @@ class AttemptService {
             'allow_review' => ! empty( $paper['allow_review'] ),
             // Theory is read only on screen and answered on paper; the teacher records those marks.
             'theory_on_paper' => ! empty( $paper['theory_on_paper'] ),
+            // How many theory questions THIS student answers, as the teacher chose. 0 means every one they are given.
+            // It is the number this student was dealt, so the instruction on screen always matches the paper in front
+            // of them, and never reveals what any other student was given.
+            'theory_answer'   => $this->theory_answer_for( $delivered, absint( $paper['theory_answer_count'] ?? 0 ) ),
         ];
+    }
+
+    /**
+     * The number of theory questions this student is told to answer: 0 when the teacher chose no limit, otherwise how
+     * many whole theory questions they were dealt (sub-parts are not counted separately).
+     *
+     * @param array<int,array<string,mixed>> $delivered
+     */
+    private function theory_answer_for( array $delivered, int $paper_choice ): int {
+        if ( $paper_choice <= 0 ) {
+            return 0;
+        }
+
+        $n = 0;
+        foreach ( $delivered as $item ) {
+            if ( (string) ( $item['type'] ?? '' ) === 'theory' ) {
+                $n++;
+            }
+        }
+
+        return $n;
     }
 
     /**

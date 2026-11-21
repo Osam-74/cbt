@@ -481,7 +481,7 @@ class ExamPaperService {
         // fetched at delivery time so they display grouped on one screen.
         $theory_eligible = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT q.id, q.marks
+                "SELECT q.id, q.marks, q.is_compulsory
                  FROM {$questions} q
                  WHERE q.school_id = %d AND q.subject_id = %d
                    AND q.status = 'active' AND q.approval_status = 'approved'
@@ -609,7 +609,10 @@ class ExamPaperService {
         // + all theory questions shown (NOT theory_min, which is the answerable
         // limit). This ensures the invigilator dashboard and UI show the correct
         // total (e.g. 20 objective + 5 theory = 25, not 20 + 4 = 24).
-        $actual_question_count = $per_student_objective + count( $theory_eligible );
+        // How many theory questions each student answers is the teacher's choice, made on the theory set (0 = all of them).
+        $theory_answer_count = $this->theory_answer_count_for( $school_id, array_map( static fn( $q ) => absint( $q['id'] ), $theory_eligible ) );
+        $theory_per_student  = TheoryChoice::per_student( $theory_answer_count, count( $theory_eligible ), TheoryChoice::count_compulsory( $theory_eligible ) );
+        $actual_question_count = $per_student_objective + $theory_per_student;
 
         // Also persist objective_per_student so build_question_order() doesn't
         // fall back to the (wrong) question_count - theory_count formula on
@@ -622,6 +625,11 @@ class ExamPaperService {
         // for questions the student is expected to type.
         $update_data['theory_on_paper'] = $this->theory_is_on_paper( $school_id, array_map( static fn( $q ) => absint( $q['id'] ), $theory_eligible ) ) ? 1 : 0;
         $update_fmt[]                   = '%d';
+
+        // The number each student answers travels with the paper, so what a student is dealt never depends on a set
+        // that may be edited later.
+        $update_data['theory_answer_count'] = $theory_answer_count;
+        $update_fmt[]                       = '%d';
 
         if ( $objective_per_student_stored <= 0 && $per_student_objective > 0 ) {
             $update_data['objective_per_student'] = $per_student_objective;
@@ -645,6 +653,46 @@ class ExamPaperService {
             // Passages that will reach students with fewer questions than the teacher wrote, and why. Empty when none.
             'warnings'  => $this->passage_warnings( $school_id, $subject_id, $pool_objective, $per_student_objective ),
         ];
+    }
+
+    /**
+     * The number of theory questions each student answers, as the teacher set it on the theory set the questions sit in.
+     *
+     * A subject has one theory set per level, so the questions come from one set; if they ever came from several, the
+     * largest number is used and 0 ("all") wins over any number, because handing a student fewer questions than a
+     * teacher intended is the worse mistake. No theory, or no choice made, is 0.
+     *
+     * @param int[] $question_ids
+     */
+    public function theory_answer_count_for( int $school_id, array $question_ids ): int {
+        global $wpdb;
+
+        $question_ids = array_values( array_filter( array_map( 'absint', $question_ids ) ) );
+
+        if ( ! $question_ids ) {
+            return 0;
+        }
+
+        $questions = $wpdb->prefix . 'educbt_questions';
+        $sets      = Schema::table( 'question_sets' );
+        $in        = implode( ',', $question_ids );
+
+        $rows = (array) $wpdb->get_col(
+            $wpdb->prepare(
+                "SELECT DISTINCT COALESCE(qs.theory_answer_count, 0) FROM {$questions} q
+                 LEFT JOIN {$sets} qs ON qs.id = q.question_set_id AND qs.school_id = %d
+                 WHERE q.id IN ({$in})",
+                $school_id
+            )
+        );
+
+        $counts = array_map( 'intval', $rows );
+
+        if ( ! $counts || in_array( 0, $counts, true ) ) {
+            return 0;
+        }
+
+        return max( $counts );
     }
 
     /**
