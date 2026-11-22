@@ -698,6 +698,22 @@ class Migrations {
                 }
             }
         } );
+
+        // 13.2.0 (plugin 3.39.0) — Each school can print its report card, transcript and broadsheet in a design chosen
+        // by the platform administrator.
+        //
+        // Three NULLable columns are added to the school's own row, only when missing. NULL means "use the site-wide
+        // default", and the site-wide default is "classic", the design every school already prints today, so every
+        // school that exists keeps printing exactly as before. Nothing is read, changed or removed.
+        $manager->register( '13.2.0', static function ( $wpdb ): void {
+            $schools = $wpdb->prefix . 'educbt_schools';
+
+            foreach ( [ 'report_template', 'transcript_template', 'broadsheet_template' ] as $column ) {
+                if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$schools} LIKE '{$column}'" ) ) ) {
+                    $wpdb->query( "ALTER TABLE {$schools} ADD COLUMN {$column} varchar(40) DEFAULT NULL" );
+                }
+            }
+        } );
     }
 
 }

@@ -177,8 +177,16 @@ class DocumentBrandingService {
      * card must print identically regardless of what theme a school is running, and
      * a theme's own CSS is the most common cause of a broken printout.
      */
-    public function wrap( string $body, string $title, string $extra_class = '' ): string {
+    public function wrap( string $body, string $title, string $extra_class = '', string $design = DocumentTemplates::CLASSIC ): string {
         $css       = $this->print_css();
+
+        // A design is added AFTER the base stylesheet, so it only restyles colour, type, borders and fills. Classic adds
+        // nothing (no class, no CSS), so a school with no design prints byte for byte as it always did.
+        $design_class = DocumentTemplates::css_class( $design );
+        if ( $design_class !== '' ) {
+            $css         .= DocumentTemplateCss::for_design( $design, 'document' );
+            $extra_class  = trim( $extra_class . ' ' . $design_class );
+        }
         $filename  = sanitize_title( $title ) . '.pdf';
 
         // A standalone HTML page, not a theme template, so it renders identically

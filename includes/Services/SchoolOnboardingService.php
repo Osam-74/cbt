@@ -49,6 +49,18 @@ class SchoolOnboardingService {
             return [ 'success' => false, 'errors' => $errors ];
         }
 
+        // Document designs are optional input and are checked BEFORE anything is created, so a bad value creates no
+        // school at all. Callers that do not send them (a restore, a migration) are unaffected: the school then follows
+        // the site default.
+        $designs = [];
+        if ( isset( $data['templates'] ) && is_array( $data['templates'] ) ) {
+            $clean = DocumentTemplates::clean( $data['templates'], true );
+            if ( $clean['error'] !== '' ) {
+                return [ 'success' => false, 'errors' => [ 'templates' => $clean['error'] ] ];
+            }
+            $designs = $clean['values'];
+        }
+
         $code = $this->allocate_code( $name );
 
         $subdomain = trim( (string) ( $data['subdomain'] ?? '' ) );
@@ -87,6 +99,12 @@ class SchoolOnboardingService {
         }
 
         $school_id = absint( $wpdb->insert_id );
+
+        // The chosen designs are stored with the school in the same request. Only an administrator's request can carry
+        // them, which set_for_school() enforces again.
+        if ( ! empty( $designs ) ) {
+            ( new DocumentTemplates() )->set_for_school( $school_id, $designs );
+        }
 
         // A school with no classes, subjects or grading scale is unusable, so the
         // academic structure is created with it rather than left as homework.

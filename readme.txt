@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.38.0
+Stable tag: 3.39.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,14 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.39.0 =
+- Document designs. The site administrator can now choose how each school's report card, transcript and broadsheet look when printed. There are six designs: Classic (the sheet every school has always printed), Heritage, Metro, Ledger, Royal and Bright. A school's design is chosen once, when the school is registered, and can be changed later on the school's edit form. Each document can have its own design.
+- A new "Site-wide document designs" box above the school list sets the design for every school that has not been given its own. A school can be set to "Follow the site default".
+- Principals, teachers, parents and students never see this and cannot change it. The design simply applies whenever a document is printed or saved as PDF.
+- Nothing changes for an existing school. Classic is the default, and Classic adds nothing to a document, so a school that is never given a design prints exactly as before. The designs change only colour, type, borders, fills and the letterhead; they never touch column widths, the one-page fitting for long subject lists, the watermark or the page breaks.
+- A school restored from a backup does not carry a design with it, and a backup file cannot set one. A restored school uses the site default until the administrator gives it a design.
+- Database: three empty columns are added to the school record (one per document). Nothing existing is read, changed or removed, and a school with an empty column follows the site default.
 
 = 3.38.0 =
 - Theory questions: the teacher now decides how many theory questions each student answers. In the Question Bank, on a theory set, a new box "How many theory questions does each student answer?" sets it (leave it empty or 0 and every student answers every question, exactly as before).

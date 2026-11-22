@@ -79,10 +79,15 @@ class ReportCardDocument {
 
         $title = trim( $student['name'] . ' — ' . $context['term'] . ' Report' );
 
+        $design = DocumentTemplates::for_school( $school_id )['report'];
+
         return [
-            'found'  => true,
-            'status' => (string) $data['status'],
-            'html'   => $this->branding->wrap( $body . $extra_html, $title, 'educbt-doc--report' ),
+            'found'        => true,
+            'status'       => (string) $data['status'],
+            'html'         => $this->branding->wrap( $body . $extra_html, $title, 'educbt-doc--report', $design ),
+            // For a page that lifts the sheet out of this full page and sets it in its own: without the class the
+            // design's stylesheet travels with the sheet but matches nothing. Empty for Classic.
+            'design_class' => DocumentTemplates::css_class( $design ),
         ];
     }
 

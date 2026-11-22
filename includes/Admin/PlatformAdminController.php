@@ -4,6 +4,7 @@ namespace EduCBTPro\Admin;
 
 use EduCBTPro\Core\HostRouter;
 use EduCBTPro\Core\Schema;
+use EduCBTPro\Services\DocumentTemplates;
 use EduCBTPro\Services\SchoolOnboardingService;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -30,6 +31,7 @@ class PlatformAdminController {
         add_action( 'admin_post_educbt_create_school', [ $this, 'handle_create' ] );
         add_action( 'admin_post_educbt_toggle_subdomain', [ $this, 'handle_toggle_subdomain' ] );
         add_action( 'admin_post_educbt_admin_update_school', [ $this, 'handle_update' ] );
+        add_action( 'admin_post_educbt_site_templates', [ $this, 'handle_site_defaults' ] );
         add_action( 'admin_post_educbt_reset_principal', [ $this, 'handle_reset_principal' ] );
         add_action( 'admin_post_educbt_delete_school', [ $this, 'handle_delete' ] );
         add_action( 'admin_enqueue_scripts', [ $this, 'enqueue' ] );
@@ -76,6 +78,7 @@ class PlatformAdminController {
                 'email'          => (string) wp_unslash( $_POST['email'] ?? '' ),
                 'principal_name' => (string) wp_unslash( $_POST['principal_name'] ?? '' ),
                 'subdomain'      => (string) wp_unslash( $_POST['subdomain'] ?? '' ),
+                'templates'      => $this->posted_templates(),
             ]
         );
 
@@ -126,8 +129,65 @@ class PlatformAdminController {
             ]
         );
 
-        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '&updated=1' ) );
+        $design_error = ( new DocumentTemplates() )->set_for_school( absint( $_POST['school_id'] ?? 0 ), $this->posted_templates() );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . ( $design_error === '' ? '&updated=1' : '&design_error=' . rawurlencode( $design_error ) ) ) );
         exit;
+    }
+
+    /** Saves the site-wide default design for each document. */
+    public function handle_site_defaults(): void {
+        if ( ! current_user_can( 'manage_options' ) ) {
+            wp_die( esc_html__( 'Permission denied.', 'educbt-pro' ) );
+        }
+
+        check_admin_referer( 'educbt_site_templates' );
+
+        $error = ( new DocumentTemplates() )->set_site_defaults( $this->posted_templates() );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . ( $error === '' ? '&updated=1' : '&design_error=' . rawurlencode( $error ) ) ) );
+        exit;
+    }
+
+    /** The designs the form posted: tpl_report, tpl_transcript, tpl_broadsheet. */
+    private function posted_templates(): array {
+        $out = [];
+        foreach ( array_keys( DocumentTemplates::KINDS ) as $kind ) {
+            if ( isset( $_POST[ 'tpl_' . $kind ] ) ) {
+                $out[ $kind ] = (string) wp_unslash( $_POST[ 'tpl_' . $kind ] );
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The three design pickers, shared by the register form, each school's edit form and the site defaults.
+     * `$current` is what is stored (null = follows the site default). `$inherit` adds that choice.
+     */
+    private function render_template_pickers( array $current, bool $inherit, array $site_defaults ): void {
+        ?>
+        <fieldset style="border:1px solid #dcdcde;padding:8px 12px;margin:10px 0">
+            <legend style="font-weight:600"><?php esc_html_e( 'Document designs', 'educbt-pro' ); ?></legend>
+            <?php foreach ( DocumentTemplates::KINDS as $kind => $meta ) : ?>
+                <p style="margin:6px 0">
+                    <label for="tpl_<?php echo esc_attr( $kind ); ?>"><strong><?php echo esc_html( $meta['label'] ); ?></strong></label><br>
+                    <select name="tpl_<?php echo esc_attr( $kind ); ?>" id="tpl_<?php echo esc_attr( $kind ); ?>">
+                        <?php if ( $inherit ) : ?>
+                            <option value="" <?php selected( $current[ $kind ] ?? null, null ); ?>>
+                                <?php echo esc_html( 'Follow the site default (' . DocumentTemplates::all()[ $site_defaults[ $kind ] ]['label'] . ')' ); ?>
+                            </option>
+                        <?php endif; ?>
+                        <?php foreach ( DocumentTemplates::all() as $key => $design ) : ?>
+                            <option value="<?php echo esc_attr( $key ); ?>" <?php selected( ( $current[ $kind ] ?? null ) === $key || ( ! $inherit && ( $current[ $kind ] ?? DocumentTemplates::CLASSIC ) === $key ) ); ?>>
+                                <?php echo esc_html( $design['label'] . ' — ' . $design['tagline'] ); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </p>
+            <?php endforeach; ?>
+        </fieldset>
+        <?php
     }
 
     /**
@@ -439,6 +499,21 @@ class PlatformAdminController {
                 </form>
             </div>
 
+            <?php if ( ! empty( $_GET['design_error'] ) ) : ?>
+                <div class="notice notice-error inline"><p><?php echo esc_html( (string) wp_unslash( $_GET['design_error'] ) ); ?></p></div>
+            <?php endif; ?>
+
+            <details style="margin:0 0 18px">
+                <summary style="cursor:pointer;font-weight:600"><?php esc_html_e( 'Site-wide document designs', 'educbt-pro' ); ?></summary>
+                <p class="description"><?php esc_html_e( 'Used by every school that has not been given its own. Classic is the original sheet.', 'educbt-pro' ); ?></p>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <input type="hidden" name="action" value="educbt_site_templates">
+                    <?php wp_nonce_field( 'educbt_site_templates' ); ?>
+                    <?php $this->render_template_pickers( DocumentTemplates::site_defaults(), false, DocumentTemplates::site_defaults() ); ?>
+                    <?php submit_button( __( 'Save site-wide designs', 'educbt-pro' ), 'secondary' ); ?>
+                </form>
+            </details>
+
             <div style="display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start">
 
                 <div style="flex:1 1 380px;max-width:520px">
@@ -495,6 +570,10 @@ class PlatformAdminController {
                                 </td>
                             </tr>
                         </table>
+
+                        <?php $site_defaults = DocumentTemplates::site_defaults();
+                              // Classic is preselected for every document, so leaving this alone prints as before.
+                              $this->render_template_pickers( [ 'report' => DocumentTemplates::CLASSIC, 'transcript' => DocumentTemplates::CLASSIC, 'broadsheet' => DocumentTemplates::CLASSIC ], false, $site_defaults ); ?>
 
                         <?php submit_button( __( 'Create school', 'educbt-pro' ) ); ?>
                     </form>
@@ -584,6 +663,7 @@ class PlatformAdminController {
                                                 <button type="button" class="button educbt-edit-logo-pick">Choose logo</button>
                                                 <button type="button" class="button-link educbt-edit-logo-clear" style="margin-left:8px">Remove</button>
                                                 </label></p>
+                                            <?php $this->render_template_pickers( DocumentTemplates::stored_for_school( $sid ), true, $site_defaults ); ?>
                                             <p><button type="submit" class="button button-primary">Save changes</button></p>
                                         </form>
 

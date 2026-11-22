@@ -144,9 +144,18 @@ $educbt_body = static function () use ( $sheet, $classes, $class_id, $session, $
     // A printed broadsheet is a document: it needs the school on it, or a page found
     // on a desk months later belongs to nobody.
     $branding = ( new \EduCBTPro\Services\DocumentBrandingService() )->letterhead( (int) $GLOBALS['educbt_school_id'] );
+
+    // The design the platform administrator assigned to this school. Classic adds no class and no CSS, so a school with
+    // no choice prints exactly as it always did. The school never sees or chooses this.
+    $design       = \EduCBTPro\Services\DocumentTemplates::for_school( (int) $GLOBALS['educbt_school_id'] )['broadsheet'];
+    $design_class = \EduCBTPro\Services\DocumentTemplates::css_class( $design );
+    $design_css   = \EduCBTPro\Services\DocumentTemplateCss::for_design( $design, 'broadsheet' );
     ?>
+    <?php if ( $design_css !== '' ) : ?>
+        <style><?php echo $design_css; // phpcs:ignore WordPress.Security.EscapeOutput -- fixed stylesheet from DocumentTemplateCss, no user input. ?></style>
+    <?php endif; ?>
     <?php // Everything from here down is the document. Nothing else prints. ?>
-    <div class="educbt-print-doc educbt-print-landscape">
+    <div class="educbt-print-doc educbt-print-landscape<?php echo $design_class !== '' ? ' ' . esc_attr( $design_class ) : ''; ?>">
         <div class="educbt-print-doc__header">
             <?php if ( ! empty( $branding['logo'] ) ) : ?>
                 <img class="educbt-print-doc__crest" src="<?php echo esc_url( (string) $branding['logo'] ); ?>" alt="">

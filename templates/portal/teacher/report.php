@@ -129,7 +129,7 @@ if ( ! empty( $flash['error'] ) ) {
 
     <?php echo $flash_msg; ?>
 
-    <div class="educbt-report-doc">
+    <div class="educbt-report-doc<?php echo ! empty( $doc['design_class'] ) ? ' ' . esc_attr( (string) $doc['design_class'] ) : ''; ?>">
         <?php
         // $doc['html'] is a full standalone HTML page with an auto-download
         // script. Extract the <style> block and the #educbt-pdf-content

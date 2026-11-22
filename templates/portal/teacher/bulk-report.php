@@ -66,6 +66,7 @@ $doc_service = new \EduCBTPro\Services\ReportCardDocument();
 $reports_html = '';
 $doc_css = '';
 $report_count = 0;
+$design_class = '';
 
 foreach ( $students as $student ) {
     $sid = (int) $student['id'];
@@ -74,6 +75,10 @@ foreach ( $students as $student ) {
         continue;
     }
     $report_count++;
+
+    // Every student in the class is from one school, so one design. Kept so the page's own <body> can carry it:
+    // the design's stylesheet is lifted out below and matches nothing without the class.
+    $design_class = (string) ( $doc['design_class'] ?? '' );
 
     $doc_html = $doc['html'];
 
@@ -167,7 +172,7 @@ echo '<!DOCTYPE html>
 }
 </style>
 </head>
-<body class="educbt-doc educbt-doc--report">
+<body class="educbt-doc educbt-doc--report' . ( $design_class !== '' ? ' ' . esc_attr( $design_class ) : '' ) . '">
 <div class="bulk-toolbar">
     <h1>' . esc_html( $class_name ) . ' &mdash; ' . esc_html( $term_title ) . ' (' . esc_html( (string) $report_count ) . ' reports)</h1>
     <div style="display:flex;gap:8px">

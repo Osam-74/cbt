@@ -32,8 +32,12 @@ final class Registry {
     /** The school's own row. Restored by creating a NEW school, never by overwriting one. */
     public const SCHOOL_TABLE = 'schools';
 
-    /** Columns of the school row that identify it and are therefore never copied. */
-    public const SCHOOL_STRIP = [ 'id', 'school_code', 'subdomain', 'custom_domain', 'created_at', 'updated_at' ];
+    /**
+     * Columns of the school row that identify it, or that only the platform administrator may set, and are therefore
+     * never copied. A restore creates a NEW school, so it must not carry a design the administrator assigned to the old
+     * one, and a tampered backup file must not be able to pick one. A restored school prints with the site default.
+     */
+    public const SCHOOL_STRIP = [ 'id', 'school_code', 'subdomain', 'custom_domain', 'created_at', 'updated_at', 'report_template', 'transcript_template', 'broadsheet_template' ];
 
     /** School row columns that hold a file. */
     public const SCHOOL_FILES = [ 'logo', 'principal_photo' ];

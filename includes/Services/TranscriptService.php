@@ -319,7 +319,8 @@ class TranscriptService {
         return $this->branding->wrap(
             $body,
             trim( $student['name'] . ' — Academic Transcript' ),
-            'educbt-doc--transcript'
+            'educbt-doc--transcript',
+            DocumentTemplates::for_school( $school_id )['transcript']
         );
     }
 
