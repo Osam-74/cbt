@@ -148,7 +148,7 @@ if ( $class_id > 0 && $subject_id > 0 && $component_id > 0 && $term_id > 0 ) {
             $ranking = (array) $wpdb->get_results(
                 $wpdb->prepare(
                     "SELECT at.id AS attempt_id, st.admission_number, CONCAT(st.first_name, ' ', st.last_name) AS name,
-                            at.raw_score, at.max_score, at.percentage, at.submitted_at, at.status
+                            at.raw_score AS score, at.max_score, at.percentage, at.submitted_at, at.status
                      FROM {$attempts} at
                      INNER JOIN {$students_t} st ON st.id = at.student_id
                      WHERE at.paper_id = %d AND at.school_id = %d

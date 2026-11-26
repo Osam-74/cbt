@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.39.1
+Stable tag: 3.39.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,15 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.39.2 =
+- Moving a student to another class now actually moves them. Before, the screen said the move had worked but the student stayed in the old class. A student now has one place in a class for each session, and a move changes that place. If a move cannot be made, you are told so.
+- Adding a student as a teacher now creates the pending enrolment that the school office approves. Before, the student was saved but the enrolment was not, so there was nothing to approve even though the screen said it had worked.
+- Class teachers are now told when their class results are approved. Before, the notice was never sent.
+- Subject Results (teacher): an exam's scores were shown as 0 beside the right percentage. They now show the real score, for example 37.5 / 50.
+- The student's Save my subjects button now saves once, however many times it is tapped. Before, a slow connection could send the same save many times.
+- The plugin no longer writes a line to the server log for every normal subject save. Failed saves are still logged.
+- No database change. Nothing existing is read differently, changed or removed.
 
 = 3.39.1 =
 - Fixed, urgent: a student could be given questions written for a different class. A school's Mathematics bank holds the questions for SS1, SS2 and SS3 together, and when a paper was built it drew from the whole Mathematics bank, so SS1 and SS2 questions were mixed into the SS3 paper (and the same for every other subject taught at more than one level). A paper is now built only from the questions written for its own class level, for both objective and theory questions.

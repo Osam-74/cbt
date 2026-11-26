@@ -1095,7 +1095,6 @@ class PortalActions {
 
         $elective_ids = array_map( 'absint', (array) ( $_POST['elective_ids'] ?? [] ) );
 
-        error_log( 'EduCBT student_electives: school=' . $school_id . ' student=' . $actor['id'] . ' session=' . $session_id . ' electives=[' . implode( ',', $elective_ids ) . ']' );
 
         $result = ( new \EduCBTPro\Services\AcademicStructureService() )->set_student_electives(
             $school_id,
@@ -1110,7 +1109,6 @@ class PortalActions {
             $this->fail( $msg );
         }
 
-        error_log( 'EduCBT student_electives: save OK total=' . (int) ( $result['total'] ?? 0 ) );
         $this->succeed( [ 'type' => 'subjects_registered', 'total' => (int) ( $result['total'] ?? 0 ) ] );
     }
 
@@ -5218,7 +5216,7 @@ class PortalActions {
                 'class_id'   => $class_id,
                 'session_id' => $session_id,
                 'status'     => 'pending_approval',
-                'enrolled_at'=> current_time( 'mysql' ),
+                'enrolled_on'=> gmdate( 'Y-m-d' ),
             ],
             [ '%d', '%d', '%d', '%d', '%s', '%s' ]
         );

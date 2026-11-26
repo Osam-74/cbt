@@ -760,37 +760,31 @@ class PromotionService {
 
         $wpdb->query( 'START TRANSACTION' );
 
-        try {
-            // Mark old enrollment as transferred.
-            if ( $current ) {
-                $wpdb->update(
-                    $enrollments,
-                    [ 'status' => 'transferred', 'ended_at' => current_time( 'mysql', true ) ],
-                    [ 'id' => absint( $current['id'] ) ],
-                    [ '%s', '%s' ],
-                    [ '%d' ]
-                );
-            }
+        // A student has ONE enrolment row per session (UNIQUE student_id + session_id), so a move points that row at the
+        // new class, exactly as batch promotion does. Closing the old row and adding another is something the table
+        // cannot hold, and it used to fail while still reporting success.
+        $wpdb->last_error = '';
+        $moved = $wpdb->query(
+            $wpdb->prepare(
+                "INSERT INTO {$enrollments}
+                    (school_id, student_id, class_id, session_id, enrolled_on, status)
+                 VALUES (%d, %d, %d, %d, %s, 'active')
+                 ON DUPLICATE KEY UPDATE class_id = VALUES(class_id), status = 'active', exited_on = NULL",
+                $school_id,
+                $student_id,
+                $to_class_id,
+                $session_id,
+                gmdate( 'Y-m-d' )
+            )
+        );
 
-            // Create new enrollment in the target class.
-            $wpdb->insert(
-                $enrollments,
-                [
-                    'school_id'  => $school_id,
-                    'student_id' => $student_id,
-                    'class_id'   => $to_class_id,
-                    'session_id' => $session_id,
-                    'status'     => 'active',
-                    'enrolled_at' => current_time( 'mysql', true ),
-                ],
-                [ '%d', '%d', '%d', '%d', '%s', '%s' ]
-            );
-
-            $wpdb->query( 'COMMIT' );
-        } catch ( \Exception $e ) {
+        // Do not claim a move that did not happen: a database error, or no row written or changed, is a failure.
+        if ( $moved === false || $wpdb->last_error !== '' ) {
             $wpdb->query( 'ROLLBACK' );
             return [ 'success' => false, 'error' => 'enrollment_failed' ];
         }
+
+        $wpdb->query( 'COMMIT' );
 
         EventDispatcher::action( 'educbt_promotion_overridden', [
             'school_id'  => $school_id,

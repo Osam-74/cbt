@@ -252,6 +252,13 @@ $educbt_body = static function () use ( $view, $flash, $branding, $student, $ses
                 }
 
                 form.addEventListener('change', refresh);
+                // One tap, one save. On a slow connection a student taps again and sends the same choice several times.
+                form.addEventListener('submit', function (e) {
+                    if (form.getAttribute('data-saving') === '1') { e.preventDefault(); return; }
+                    form.setAttribute('data-saving', '1');
+                    var b = form.querySelector('button[type="submit"]');
+                    if (b) { b.disabled = true; b.textContent = 'Saving\u2026'; }
+                });
                 refresh();
             })();
             </script>

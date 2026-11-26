@@ -516,7 +516,7 @@ class NotificationService {
             $user_id  = absint(
                 $wpdb->get_var(
                     $wpdb->prepare(
-                        'SELECT user_id FROM ' . $wpdb->prefix . 'educbt_staff WHERE id = %d',
+                        'SELECT wp_user_id FROM ' . $wpdb->prefix . 'educbt_staff WHERE id = %d',
                         $staff_id
                     )
                 )
