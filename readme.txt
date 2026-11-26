@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.39.0
+Stable tag: 3.39.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,14 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.39.1 =
+- Fixed, urgent: a student could be given questions written for a different class. A school's Mathematics bank holds the questions for SS1, SS2 and SS3 together, and when a paper was built it drew from the whole Mathematics bank, so SS1 and SS2 questions were mixed into the SS3 paper (and the same for every other subject taught at more than one level). A paper is now built only from the questions written for its own class level, for both objective and theory questions.
+- A level's questions are found through the question set they were written in, which belongs to one level. An older question that belongs to no set is placed by the class named on it ("SS3", "SS 3" and "ss3" all mean SS 3). An older question whose class cannot be told is left out of every paper rather than guessed at.
+- Two arms of one level (SS 3 A and SS 3 B) still share the level's questions. WAEC practice papers are not tied to one class level and work exactly as before.
+- If a level does not have enough of its own questions, the paper now says so, counting that level's questions only, instead of quietly filling the gap from another class.
+- A paper that was already built keeps its old question pool until it is rebuilt, and a paper that has started cannot be rebuilt. Two tools in the tools folder deal with that: audit-paper-level-leak.php lists every paper and every student attempt holding another level's questions (it changes nothing), and repair-paper-level-pool.php removes the other levels' questions from the pool of a paper so students who have not yet started get a clean paper. It never touches a student who has already started, and it refuses to run if removing them would leave too few questions.
+- No database change. Nothing is added to, changed in or removed from a school's data.
 
 = 3.39.0 =
 - Document designs. The site administrator can now choose how each school's report card, transcript and broadsheet look when printed. There are six designs: Classic (the sheet every school has always printed), Heritage, Metro, Ledger, Royal and Bright. A school's design is chosen once, when the school is registered, and can be changed later on the school's edit form. Each document can have its own design.

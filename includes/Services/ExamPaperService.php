@@ -417,6 +417,55 @@ class ExamPaperService {
     }
 
     /**
+     * The SQL condition that keeps a paper's pool to its own class level.
+     *
+     * A paper's level is its class's level (the paper row's own level_id is often empty, class_id never is). A question
+     * belongs to a level through its question set, which is per level. An older question that sits in no set carries only
+     * the level's name typed on it ("SS3", "SS 3", "ss3"), so it is matched on the name with spaces and case ignored.
+     * Anything whose level cannot be told is left OUT of every paper: guessing a class is how SS1 questions reach SS3.
+     *
+     * If the paper's level cannot be found at all the condition matches nothing, so an unplaceable paper fails to compose
+     * ("not enough questions") instead of quietly drawing from every level.
+     */
+    private function level_filter( int $school_id, int $class_id, int $paper_level_id, string $sets_table ): string {
+        global $wpdb;
+
+        $level_id = $paper_level_id;
+
+        if ( $class_id > 0 ) {
+            $from_class = absint( $wpdb->get_var( $wpdb->prepare(
+                'SELECT level_id FROM ' . Schema::table( 'classes' ) . ' WHERE id = %d AND school_id = %d',
+                $class_id,
+                $school_id
+            ) ) );
+            // The class is the authority: a paper row can carry a stale level_id, a class cannot.
+            if ( $from_class > 0 ) {
+                $level_id = $from_class;
+            }
+        }
+
+        if ( $level_id <= 0 ) {
+            return ' AND 1 = 0';
+        }
+
+        $level_name = (string) $wpdb->get_var( $wpdb->prepare(
+            'SELECT name FROM ' . Schema::table( 'class_levels' ) . ' WHERE id = %d AND school_id = %d',
+            $level_id,
+            $school_id
+        ) );
+        $compact = strtoupper( preg_replace( '/\s+/', '', $level_name ) ?? '' );
+
+        $by_set = 'q.question_set_id IN (SELECT id FROM ' . $sets_table . ' WHERE school_id = ' . (int) $school_id . ' AND level_id = ' . (int) $level_id . ')';
+
+        // No set: only the typed level name can place it, and only if it names this level exactly.
+        $by_name = $compact === ''
+            ? '1 = 0'
+            : '((q.question_set_id IS NULL OR q.question_set_id = 0) AND UPPER(REPLACE(REPLACE(q.class, " ", ""), CHAR(9), "")) = ' . "'" . esc_sql( $compact ) . "')";
+
+        return ' AND (' . $by_set . ' OR ' . $by_name . ')';
+    }
+
+    /**
      * Compose a paper by selecting questions from the bank.
      *
      * Selection is stratified by difficulty where possible, so a paper is not
@@ -469,6 +518,14 @@ class ExamPaperService {
         $bank_filter = $waec_paper
             ? " AND q.question_set_id IN (SELECT id FROM {$sets_table} WHERE school_id = " . (int) $school_id . ' AND waec_mode = 1)'
             : " AND (q.question_set_id IS NULL OR q.question_set_id = 0 OR q.question_set_id NOT IN (SELECT id FROM {$sets_table} WHERE school_id = " . (int) $school_id . ' AND waec_mode = 1))';
+
+        // A paper is built only from questions written for ITS OWN class level. The bank is per subject, and a school
+        // teaches one subject at several levels, so without this a Mathematics paper for SS3 drew from the whole
+        // Mathematics bank and SS1 and SS2 questions reached SS3 students. A WAEC practice paper is not tied to one
+        // class level and keeps its own rule above.
+        if ( ! $waec_paper ) {
+            $bank_filter .= $this->level_filter( $school_id, absint( $paper['class_id'] ?? 0 ), absint( $paper['level_id'] ?? 0 ), $sets_table );
+        }
 
         // ── Theory questions ──────────────────────────────────────
         // A subject's paper is objective AND theory together. Theory
