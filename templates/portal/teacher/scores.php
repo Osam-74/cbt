@@ -122,9 +122,22 @@ if ( $class_id > 0 && $subject_id > 0 && $term_id > 0 ) {
     }
 }
 
+// Theory answered on paper: its marks are typed per student, and they already count inside the Exam column. This column
+// shows them separately so a teacher can see and enter them here. It is shown only when the exam paper is on paper.
+$theory_paper  = null;
+$theory_totals = [];
+$theory_svc    = new \EduCBTPro\Services\TheoryService();
+
+if ( $class_id > 0 && $subject_id > 0 && $term_id > 0 ) {
+    $theory_paper = $theory_svc->on_paper_paper_for( $school_id, $class_id, $subject_id );
+    if ( $theory_paper ) {
+        $theory_totals = $theory_svc->theory_totals_by_student( $school_id, (int) $theory_paper['id'] );
+    }
+}
+
 $educbt_title = 'Record Scores';
 
-$educbt_body = static function () use ( $flash, $pairs, $students, $components, $class_id, $subject_id, $session_id, $term_id, $term, $session, $entry_locked, $lock_status, $exam_delivery, $exam_state ): void {
+$educbt_body = static function () use ( $flash, $pairs, $students, $components, $class_id, $subject_id, $session_id, $term_id, $term, $session, $entry_locked, $lock_status, $exam_delivery, $exam_state , $theory_paper, $theory_totals, $school_id): void {
     require EDUCBT_PRO_PATH . 'templates/portal/partials/flash.php';
 
     if ( $term_id === 0 ) {
@@ -224,6 +237,12 @@ $educbt_body = static function () use ( $flash, $pairs, $students, $components, 
                                 </span>
                             </th>
                         <?php endforeach; ?>
+                        <?php if ( $theory_paper ) : ?>
+                            <th style="width:120px;text-align:center;white-space:nowrap" title="Theory answered on paper. These marks are already included in the Exam column.">
+                                Theory
+                                <span class="educbt-muted" style="font-weight:normal;font-size:.78em">· on paper</span>
+                            </th>
+                        <?php endif; ?>
                         <th style="text-align:center">Total</th>
                     </tr>
                 </thead>
@@ -266,6 +285,13 @@ $educbt_body = static function () use ( $flash, $pairs, $students, $components, 
                                         } elseif ( in_array( $exam_state, [ 'approved', 'submitted', 'under_review' ], true ) ) {
                                             $waiting = 'Not yet sat';
                                         }
+
+                                        // A student who sat an on-paper paper has no exam score until their theory is marked, so
+                                        // "not yet sat" would be untrue. Say what is actually outstanding.
+                                        if ( $theory_paper && ! empty( $c['is_exam'] ) && isset( $theory_totals[ $sid ] ) ) {
+                                            $t_state = $theory_totals[ $sid ];
+                                            $waiting = (int) $t_state['marked'] < (int) $t_state['units'] ? 'Theory not marked' : 'Not yet recorded';
+                                        }
                                         ?>
                                         <span class="educbt-muted" style="font-size:.78rem"><?php echo esc_html( $waiting ); ?></span>
                                     <?php endif; ?>
@@ -280,6 +306,34 @@ $educbt_body = static function () use ( $flash, $pairs, $students, $components, 
                             </td>
                         <?php endforeach; ?>
 
+                        <?php if ( $theory_paper ) :
+                            $t = $theory_totals[ $sid ] ?? null;
+                        ?>
+                            <td style="text-align:center;white-space:nowrap">
+                                <?php if ( ! $t ) : ?>
+                                    <span class="educbt-muted" style="font-size:.78rem">Not sat</span>
+                                <?php elseif ( (int) $t['answer_id'] > 0 ) : /* one markable unit: a single total is unambiguous */ ?>
+                                    <input type="number" step="0.5" min="0" max="<?php echo esc_attr( (string) (float) $t['max'] ); ?>"
+                                           name="theory[<?php echo esc_attr( (string) $sid ); ?>]"
+                                           value="<?php echo (int) $t['marked'] === 0 ? '' : esc_attr( (string) (float) $t['awarded'] ); ?>"
+                                           style="width:64px;padding:6px;text-align:center" placeholder="—"
+                                           aria-label="Theory mark out of <?php echo esc_attr( (string) (float) $t['max'] ); ?>">
+                                    <span class="educbt-muted" style="font-size:.78em">/<?php echo esc_html( (string) (float) $t['max'] ); ?></span>
+                                <?php else : /* several parts: the marks belong to the parts, so they are entered on the marking sheet */ ?>
+                                    <?php if ( (int) $t['marked'] === 0 ) : ?>
+                                        <span class="educbt-muted" style="font-size:.78rem">Not marked</span>
+                                    <?php else : ?>
+                                        <strong><?php echo esc_html( number_format( (float) $t['awarded'], 1 ) ); ?></strong>
+                                        <span class="educbt-muted" style="font-size:.78em">/<?php echo esc_html( (string) (float) $t['max'] ); ?></span>
+                                        <?php if ( (int) $t['marked'] < (int) $t['units'] ) : ?>
+                                            <br><span class="educbt-muted" style="font-size:.72rem"><?php echo esc_html( (string) (int) $t['marked'] . ' of ' . (int) $t['units'] . ' parts' ); ?></span>
+                                        <?php endif; ?>
+                                    <?php endif; ?>
+                                    <br><a style="font-size:.78rem" href="<?php echo esc_url( home_url( '/portal/exams/marking/' . (int) $theory_paper['id'] ) ); ?>">Enter marks</a>
+                                <?php endif; ?>
+                            </td>
+                        <?php endif; ?>
+
                         <td style="text-align:center;font-weight:600">
                             <?php echo esc_html( number_format( $total, 1 ) ); ?>
                         </td>
@@ -293,6 +347,13 @@ $educbt_body = static function () use ( $flash, $pairs, $students, $components, 
                 Leave a box empty for a student you have not marked yet — that is different from a zero.
                 CBT exam marks are shown automatically and cannot be edited here.
             </p>
+            <?php if ( $theory_paper ) : ?>
+            <p class="educbt-muted" style="margin-top:6px">
+                <strong>Theory (on paper):</strong> these marks are already counted inside the Exam column, so the Total does not add
+                them again. Where a student has one theory mark, type it in the box. Where a question has parts (a, b, c), use
+                <em>Enter marks</em> to record each part, and the total appears here.
+            </p>
+            <?php endif; ?>
 
             <button type="submit" class="educbt-btn educbt-btn--primary" style="margin-top:8px">Save scores</button>
         </form>

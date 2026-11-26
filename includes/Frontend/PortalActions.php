@@ -2249,6 +2249,39 @@ class PortalActions {
             $all_errors     = array_slice( $result['errors'], 0, 8 );
         }
 
+        // Theory marked on paper: typed on this same sheet, one total for a student whose theory is a single markable unit.
+        // Goes through the marking path (limits, re-total, the Exam column) so there is still ONE source for the number.
+        $theory_in = (array) ( $_POST['theory'] ?? [] );
+
+        if ( $theory_in && $subject_id > 0 && $class_id > 0 ) {
+            $theory_svc = new \EduCBTPro\Services\TheoryService();
+            $paper_row  = $theory_svc->on_paper_paper_for( $school_id, $class_id, $subject_id );
+
+            if ( $paper_row ) {
+                // Only the answers the server itself says are this paper's single-unit theory rows may be written; a posted
+                // answer id that belongs to anyone else's paper is ignored, whatever the form says.
+                $allowed = [];
+                foreach ( $theory_svc->theory_totals_by_student( $school_id, (int) $paper_row['id'] ) as $t ) {
+                    if ( (int) $t['answer_id'] > 0 ) { $allowed[ (int) $t['student_id'] ] = (int) $t['answer_id']; }
+                }
+
+                $theory_marks = [];
+                foreach ( $theory_in as $student_id => $value ) {
+                    $aid = $allowed[ absint( $student_id ) ] ?? 0;
+                    if ( $aid > 0 ) {
+                        $theory_marks[ $aid ] = is_string( $value ) ? trim( wp_unslash( $value ) ) : $value;
+                    }
+                }
+
+                if ( $theory_marks ) {
+                    $tr = $theory_svc->record_marks( $school_id, $theory_marks, 0.0, (int) $actor['id'] );
+                    $total_saved   += (int) $tr['marked'];
+                    $total_skipped += (int) $tr['skipped'];
+                    $all_errors     = array_merge( $all_errors, array_slice( $tr['errors'], 0, 4 ) );
+                }
+            }
+        }
+
         $this->succeed(
             [
                 'type'    => 'scores',

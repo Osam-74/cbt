@@ -112,6 +112,19 @@ $levels_in = static function ( array $ids ) use ( $wpdb, $P ): array {
 
 $svc = new ExamPaperService();
 
+// Theory questions with parts (1a, 1b): a part is delivered through its parent, so a parent of another level would carry its
+// parts into the paper. One theory question per level, each with two parts, all written for their own level.
+$kids = [];
+foreach ( [ 'SS1', 'SS2', 'SS3' ] as $k ) {
+    $parent = $mkq( $sets[ $k ]['t'], 'theory', "$k theory with parts", "$k" );
+    $kids[ $k ] = [ $parent ];
+    foreach ( [ '1a', '1b' ] as $lab ) {
+        $c = $mkq( $sets[ $k ]['t'], 'theory', "$k $lab", "$k" );
+        $wpdb->update( "{$P}questions", [ 'parent_id' => $parent, 'part_label' => $lab ], [ 'id' => $c ] );
+        $kids[ $k ][] = $c;
+    }
+}
+
 // ── 1. SS3 paper: only SS3 ───────────────────────────────────────────────────
 $p3 = $paper( 'SS3', $cls['SS3'], 20 );
 $r3 = $svc->compose( $S, $p3 );
@@ -126,6 +139,12 @@ $ok( 'the only level in the SS3 pool is SS3', $levels_in( $pool3 ) === [ 'SS3' ]
 $ok( 'an unapproved question is still left out', ! in_array( $pending, $pool3, true ) );
 $ok( 'an inactive question is still left out', ! in_array( $inactive, $pool3, true ) );
 
+// Theory with parts: the SS3 paper carries SS3's parent and parts, and none of SS1's or SS2's.
+$ok( 'SS3 pool holds the SS3 theory question that has parts', in_array( $kids['SS3'][0], $pool3, true ) );
+$ok( 'SS3 pool carries no SS1 or SS2 theory parent that has parts', ! array_intersect( $pool3, [ $kids['SS1'][0], $kids['SS2'][0] ] ) );
+$pool3_all = array_map( 'intval', (array) $wpdb->get_col( 'SELECT id FROM ' . $P . 'questions WHERE parent_id IN (' . implode( ',', array_map( 'intval', $pool3 ) ) . ')' ) );
+$ok( 'every part reachable through the SS3 pool is an SS3 part', ! array_intersect( $pool3_all, array_merge( array_slice( $kids['SS1'], 1 ), array_slice( $kids['SS2'], 1 ) ) ) && count( array_intersect( $pool3_all, array_slice( $kids['SS3'], 1 ) ) ) === 2, json_encode( $pool3_all ) );
+// What a student is actually dealt, theory with parts included.
 // ── 2. the same for SS1 and SS2 ──────────────────────────────────────────────
 foreach ( [ 'SS1', 'SS2' ] as $k ) {
     $pp = $paper( $k, $cls[ $k ], 15 ); $svc->compose( $S, $pp ); $pl = $pool( $pp );

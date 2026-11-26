@@ -379,6 +379,95 @@ class TheoryService {
     }
 
     /**
+     * The on-paper theory paper for a class and subject, if there is one.
+     *
+     * "On paper" is a property of the exam paper, so the Record Scores sheet asks here whether to show a theory column.
+     * The newest official (not practice) paper that is out of draft is the one a teacher is recording against.
+     *
+     * @return array<string,mixed>|null paper row, or null when theory is typed on screen, or there is no paper
+     */
+    public function on_paper_paper_for( int $school_id, int $class_id, int $subject_id ): ?array {
+        global $wpdb;
+
+        $row = $wpdb->get_row(
+            $wpdb->prepare(
+                'SELECT id FROM ' . Schema::table( 'exam_papers' ) . "
+                 WHERE school_id = %d AND class_id = %d AND subject_id = %d AND theory_on_paper = 1 AND is_practice = 0
+                   AND status IN ( 'published', 'closed', 'completed' )
+                 ORDER BY id DESC LIMIT 1",
+                $school_id,
+                $class_id,
+                $subject_id
+            ),
+            ARRAY_A
+        );
+
+        return $row ?: null;
+    }
+
+    /**
+     * Each student's theory marks on one on-paper paper, for the Record Scores sheet.
+     *
+     * One row per student who sat. `units` is how many markable parts the student has (a part is a sub-question where a
+     * question has them, otherwise the question). `marked` is how many of those have a mark. `awarded` and `max` are
+     * totals over the parts. Reads only: the marks stay where the marking page put them.
+     *
+     * @return array<int,array{student_id:int,attempt_id:int,units:int,marked:int,awarded:float,max:float,answer_id:int}>
+     *         keyed by student id. `answer_id` is set only when the student has exactly one unit, so a single typed total is
+     *         unambiguous; with several parts it is 0 and the teacher enters parts on the marking sheet.
+     */
+    public function theory_totals_by_student( int $school_id, int $paper_id ): array {
+        global $wpdb;
+
+        $this->ensure_paper_rows( $school_id, $paper_id );
+
+        $answers   = Schema::table( 'attempt_answers' );
+        $attempts  = Schema::table( 'attempts' );
+        $paper_q   = Schema::table( 'paper_questions' );
+        $questions = $wpdb->prefix . 'educbt_questions';
+
+        $rows = (array) $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT at.student_id, at.id AS attempt_id, a.id AS answer_id, a.marks_awarded, a.is_correct,
+                        COALESCE(pq.marks, q.marks, pq_parent.marks, 0) AS max_marks
+                 FROM {$answers} a
+                 INNER JOIN {$attempts} at ON at.id = a.attempt_id
+                 INNER JOIN {$questions} q ON q.id = a.question_id AND q.question_type = %s
+                 LEFT JOIN {$paper_q} pq ON pq.paper_id = at.paper_id AND pq.question_id = a.question_id
+                 LEFT JOIN {$paper_q} pq_parent ON pq_parent.paper_id = at.paper_id AND pq_parent.question_id = q.parent_id
+                 WHERE a.school_id = %d AND at.paper_id = %d AND at.status IN ('submitted', 'graded')
+                   AND (pq.id IS NOT NULL OR pq_parent.id IS NOT NULL)",
+                QuestionBankService::TYPE_THEORY,
+                $school_id,
+                $paper_id
+            ),
+            ARRAY_A
+        );
+
+        $out = [];
+
+        foreach ( $rows as $r ) {
+            $sid = absint( $r['student_id'] );
+
+            if ( ! isset( $out[ $sid ] ) ) {
+                $out[ $sid ] = [ 'student_id' => $sid, 'attempt_id' => absint( $r['attempt_id'] ), 'units' => 0, 'marked' => 0, 'awarded' => 0.0, 'max' => 0.0, 'answer_id' => 0 ];
+            }
+
+            $out[ $sid ]['units']++;
+            $out[ $sid ]['max'] += (float) $r['max_marks'];
+
+            if ( $r['is_correct'] !== null ) {
+                $out[ $sid ]['marked']++;
+                $out[ $sid ]['awarded'] += (float) $r['marks_awarded'];
+            }
+
+            $out[ $sid ]['answer_id'] = $out[ $sid ]['units'] === 1 ? absint( $r['answer_id'] ) : 0;
+        }
+
+        return $out;
+    }
+
+    /**
      * Record marks for theory answers.
      *
      * `is_correct` is set to 1 or 0 purely to record THAT it was marked — a written

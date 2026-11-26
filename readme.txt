@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.39.3
+Stable tag: 3.39.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,14 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.39.4 =
+- Record Scores now has a Theory column for a subject whose exam is theory answered on paper. It shows each student's theory mark out of its total, "Not marked" when nothing has been entered, and "Not sat" for a student who did not sit. Where a student has one theory mark, the teacher types it in the box and presses Save scores. Where a question has parts (a, b, c), "Enter marks" opens the marking sheet and the total appears in the column as the parts are entered.
+- Theory marks are not stored twice. They are the same marks entered on the marking sheet, and they already count inside the Exam column, so the Total does not add them again. Typing a theory mark above its maximum is refused, an empty box means not marked yet, and a typed 0 is a mark.
+- A student who sat an on-paper paper no longer reads "Not yet sat" in the Exam column while their theory is waiting to be marked. It now reads "Theory not marked".
+- Only the teacher of that class and subject can enter these marks from Record Scores, and entry locks once results are approved or published, the same as every other column.
+- Confirmed again that a paper is built only from questions of its own level, including theory questions that have parts (1a, 1b): a part follows its parent, so no part from another level can come in.
+- No database change. Nothing existing is removed.
 
 = 3.39.3 =
 - Scores are now out of what each student was given. Before, a student given 30 questions from a larger bank was scored out of the whole bank, for example 13 / 136, so the percentage was far too low and so was the exam mark that went onto the report. A student is now scored out of the questions in their own paper, and a theory question with parts counts its parts.
