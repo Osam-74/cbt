@@ -105,12 +105,29 @@ foreach ( $option_rows as $opt ) {
     }
 }
 
-// Load the student's answers.
+// The parts (a, b, c) of every theory question in this student's paper. They are real rows under their parent, and the
+// student's answer to a part is stored on the part's own id, so they are loaded here and shown under their parent.
+$parts_by_parent = [];
+$part_rows = (array) $wpdb->get_results(
+    $wpdb->prepare(
+        "SELECT id, parent_id, question_text, marks, part_label
+         FROM {$questions_t} WHERE parent_id IN ({$placeholders}) ORDER BY parent_id ASC, sequence ASC, id ASC",
+        $order
+    ),
+    ARRAY_A
+);
+foreach ( $part_rows as $part ) {
+    $parts_by_parent[ (int) $part['parent_id'] ][] = $part;
+}
+
+// Load the student's answers (to the questions and to their parts).
+$all_ids = array_values( array_unique( array_merge( $order, array_map( static fn( $r ) => (int) $r['id'], $part_rows ) ) ) );
+$ph_all  = implode( ',', array_fill( 0, count( $all_ids ), '%d' ) );
 $student_answers = (array) $wpdb->get_results(
     $wpdb->prepare(
         "SELECT question_id, option_id, answer_text, is_correct, marks_awarded
-         FROM {$answers_t} WHERE attempt_id = %d",
-        $attempt_id
+         FROM {$answers_t} WHERE attempt_id = %d AND question_id IN ({$ph_all})",
+        array_merge( [ $attempt_id ], $all_ids )
     ),
     ARRAY_A
 );
@@ -143,7 +160,7 @@ $educbt_title = 'Responses — ' . (string) $attempt['student_name'];
 
 $educbt_body = static function () use (
     $attempt, $order, $by_id, $options_by_q, $correct_by_q, $answers_by_q,
-    $passages, $type_lb
+    $passages, $type_lb, $parts_by_parent
 ): void {
     $student_name = (string) $attempt['student_name'];
     $admission    = (string) $attempt['admission_number'];
@@ -181,7 +198,16 @@ $educbt_body = static function () use (
     </section>
 
     <section class="educbt-card">
-        <h2>Responses (<?php echo esc_html( (string) count( $order ) ); ?> questions)</h2>
+        <?php
+        // Objective questions are numbered 1, 2, 3 ... Theory is NOT numbered into that run: it follows as its own
+        // section, where each question carries its own parts (a), (b), (c) or (i), (ii), (iii) as the teacher wrote them.
+        $objective_ids = []; $theory_ids = [];
+        foreach ( $order as $oid ) {
+            if ( ! isset( $by_id[ $oid ] ) ) { continue; }
+            if ( (string) $by_id[ $oid ]['question_type'] === 'theory' ) { $theory_ids[] = $oid; } else { $objective_ids[] = $oid; }
+        }
+        ?>
+        <h2>Responses (<?php echo esc_html( (string) count( $objective_ids ) ); ?> questions<?php echo $theory_ids ? esc_html( ' · ' . count( $theory_ids ) . ' theory' ) : ''; ?>)</h2>
 
         <?php if ( empty( $order ) ) : ?>
             <p class="educbt-muted">No questions found for this attempt.</p>
@@ -189,7 +215,7 @@ $educbt_body = static function () use (
             <?php
             $shown_passages = [];
             $q_num = 0;
-            foreach ( $order as $qid ) :
+            foreach ( $objective_ids as $qid ) :
                 if ( ! isset( $by_id[ $qid ] ) ) { continue; }
                 $q       = $by_id[ $qid ];
                 $q_num++;
@@ -297,6 +323,63 @@ $educbt_body = static function () use (
                     </div>
                 </div>
             <?php endforeach; ?>
+
+            <?php if ( $theory_ids ) : ?>
+                <h3 style="margin:26px 0 4px;font-size:1.05rem">Theory</h3>
+                <p class="educbt-muted" style="margin:0 0 6px;font-size:.85rem">Each question is answered in its parts. The marks are the teacher's.</p>
+                <?php
+                $t_num = 0;
+                foreach ( $theory_ids as $tid ) :
+                    $tq     = $by_id[ $tid ];
+                    $t_num++;
+                    $parts  = $parts_by_parent[ $tid ] ?? [];
+                    $t_ans  = $answers_by_q[ $tid ] ?? null;
+                    ?>
+                    <div style="border-bottom:1px solid #eee;padding:16px 0">
+                        <p style="margin:0 0 10px;font-weight:600">
+                            <span style="color:#666;margin-right:6px">Theory <?php echo esc_html( (string) $t_num ); ?></span>
+                            <?php echo wp_kses_post( wp_strip_all_tags( (string) $tq['question_text'] ) ); ?>
+                        </p>
+                        <?php if ( ! empty( $tq['image_reference'] ) ) : ?>
+                            <img src="<?php echo esc_url( (string) $tq['image_reference'] ); ?>" alt="" style="max-width:300px;border-radius:6px;margin-bottom:10px">
+                        <?php endif; ?>
+
+                        <?php if ( $parts ) : ?>
+                            <?php foreach ( $parts as $pi => $part ) :
+                                $pa      = $answers_by_q[ (int) $part['id'] ] ?? null;
+                                $label   = trim( (string) $part['part_label'] );
+                                $label   = $label !== '' ? $label : chr( 97 + (int) $pi );
+                                $p_marks = (float) $part['marks'];
+                                $p_award = isset( $pa['marks_awarded'] ) && $pa['marks_awarded'] !== null ? (float) $pa['marks_awarded'] : null;
+                                ?>
+                                <div style="margin:0 0 12px 18px">
+                                    <p style="margin:0 0 6px;font-weight:500"><strong>(<?php echo esc_html( $label ); ?>)</strong> <?php echo wp_kses_post( wp_strip_all_tags( (string) $part['question_text'] ) ); ?></p>
+                                    <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:10px 14px;margin-bottom:6px">
+                                        <div style="font-size:.75rem;color:#666;margin-bottom:4px">Student's answer:</div>
+                                        <div style="white-space:pre-wrap;font-size:.9rem"><?php echo esc_html( (string) ( $pa['answer_text'] ?? '' ) !== '' ? (string) $pa['answer_text'] : '(not answered)' ); ?></div>
+                                    </div>
+                                    <div style="font-size:.8rem;color:<?php echo $p_award === null ? '#b45309' : '#666'; ?>">
+                                        <?php if ( $p_award === null ) : ?>Not yet graded · <?php echo esc_html( (string) $p_marks ); ?> mark<?php echo $p_marks != 1 ? 's' : ''; ?>
+                                        <?php else : ?>Awarded: <strong><?php echo esc_html( (string) $p_award ); ?></strong> / <?php echo esc_html( (string) $p_marks ); ?> marks<?php endif; ?>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        <?php else : ?>
+                            <?php
+                            $t_award = isset( $t_ans['marks_awarded'] ) && $t_ans['marks_awarded'] !== null ? (float) $t_ans['marks_awarded'] : null;
+                            ?>
+                            <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:10px 14px;margin-bottom:6px">
+                                <div style="font-size:.75rem;color:#666;margin-bottom:4px">Student's answer:</div>
+                                <div style="white-space:pre-wrap;font-size:.9rem"><?php echo esc_html( (string) ( $t_ans['answer_text'] ?? '' ) !== '' ? (string) $t_ans['answer_text'] : '(not answered)' ); ?></div>
+                            </div>
+                            <div style="font-size:.8rem;color:<?php echo $t_award === null ? '#b45309' : '#666'; ?>">
+                                <?php if ( $t_award === null ) : ?>Not yet graded · <?php echo esc_html( (string) (float) $tq['marks'] ); ?> marks
+                                <?php else : ?>Awarded: <strong><?php echo esc_html( (string) $t_award ); ?></strong> / <?php echo esc_html( (string) (float) $tq['marks'] ); ?> marks<?php endif; ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                <?php endforeach; ?>
+            <?php endif; ?>
         <?php endif; ?>
     </section>
 

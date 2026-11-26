@@ -82,6 +82,7 @@ $days     = [ 1, 2, 3, 4, 5 ];
 foreach ( $lessons as $l ) { if ( (int) $l['weekday'] > 5 ) { $days = [ 1, 2, 3, 4, 5, 6, 7 ]; break; } }
 // Students and parents see nothing for a class until its teacher publishes it.
 $hidden = ! $can_edit && ! $manage_all && ! $published;
+$viewer_is_staff = ( $cal->viewer( $school_id, $user_id )['staff'] ?? false ) === true;
 
 $sched_rows  = $tt->schedule_rows( $school_id );
 $day_start   = $periods ? substr( (string) $periods[0]['start_time'], 0, 5 ) : '08:15';
@@ -94,7 +95,7 @@ $tt_nonce = wp_create_nonce( \EduCBTPro\Frontend\TimetableAjax::NONCE );
 $tt_boot  = $class_id ? \EduCBTPro\Frontend\TimetableAjax::snapshot( $school_id, $user_id, $class_id ) : [ 'ok' => false ];
 
 $educbt_title = 'Class Timetable';
-$educbt_body  = static function () use ( $notice, $errors, $session_id, $classes, $class_id, $label, $can_edit, $manage_all, $periods, $slot, $published, $subjects, $staff, $days, $hidden, $tt_nonce, $tt_boot, $sched_rows, $day_start ): void {
+$educbt_body  = static function () use ( $notice, $errors, $session_id, $classes, $class_id, $label, $can_edit, $manage_all, $periods, $slot, $published, $subjects, $staff, $days, $hidden, $viewer_is_staff, $tt_nonce, $tt_boot, $sched_rows, $day_start ): void {
     $wd = T::WEEKDAYS;
     ?>
     <?php if ( $notice !== '' ) : ?><div class="educbt-card" role="status"><p><?php echo esc_html( $notice ); ?></p></div><?php endif; ?>
@@ -135,7 +136,7 @@ $educbt_body  = static function () use ( $notice, $errors, $session_id, $classes
         </div>
 
         <?php if ( $hidden ) : ?>
-            <p class="educbt-muted">This class's timetable has not been published yet.</p>
+            <p class="educbt-muted">This class's timetable has not been published yet.<?php echo $viewer_is_staff ? ' Only the class teacher of this class can publish it, and only while that assignment is active. If you are the class teacher, ask the school office to check your assignment under Staff.' : ''; ?></p>
         <?php elseif ( empty( $periods ) ) : ?>
             <p class="educbt-muted">The school's periods have not been set up yet.<?php echo $manage_all ? ' Add them below.' : ''; ?></p>
         <?php else : ?>

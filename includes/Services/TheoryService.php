@@ -519,30 +519,9 @@ class TheoryService {
             )
         );
 
-        $questions_t = $wpdb->prefix . 'educbt_questions';
-        $max = (float) $wpdb->get_var(
-            $wpdb->prepare(
-                "SELECT COALESCE(SUM(
-                    CASE
-                        WHEN children.total > 0 THEN children.total
-                        ELSE pq.marks
-                    END
-                ), 0)
-                 FROM {$paper_questions} pq
-                 LEFT JOIN (
-                     SELECT parent_id, SUM(marks) AS total
-                     FROM {$questions_t}
-                     WHERE parent_id IS NOT NULL AND parent_id > 0
-                     GROUP BY parent_id
-                 ) children ON children.parent_id = pq.question_id
-                 WHERE pq.paper_id = %d" . TheoryChoice::dealt_restriction(
-                    $wpdb->get_var( $wpdb->prepare( 'SELECT theory_answer_count FROM ' . Schema::table( 'exam_papers' ) . ' WHERE id = %d', absint( $attempt['paper_id'] ) ) ),
-                    $attempt['question_order'] ?? '',
-                    'pq.question_id'
-                ),
-                absint( $attempt['paper_id'] )
-            )
-        );
+        // The marks THIS student could earn: the questions in their own stored order, not the whole pool. See
+        // TheoryChoice::achievable_marks for why, and for the old-attempt fallback.
+        $max = \EduCBTPro\Services\TheoryChoice::achievable_marks( absint( $attempt['paper_id'] ), $attempt['question_order'] ?? '' );
 
         if ( $max <= 0 ) {
             $max = (float) $attempt['max_score'];

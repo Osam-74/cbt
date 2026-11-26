@@ -19,6 +19,8 @@ declare( strict_types=1 );
 
 namespace EduCBTPro\Services;
 
+use EduCBTPro\Core\Schema;
+
 defined( 'ABSPATH' ) || exit;
 
 final class TheoryChoice {
@@ -178,6 +180,50 @@ final class TheoryChoice {
         }
 
         return ' AND ' . $column . ' IN (' . implode( ',', $ids ) . ')';
+    }
+
+    /**
+     * The marks a student could have earned: the questions THEY were dealt, not every question in the paper's pool.
+     *
+     * A paper's pool is usually bigger than what one student receives (a pool of 90 objective questions dealt 30 each,
+     * or a theory pool of which each student answers some). The pool total used to be the denominator, so a student
+     * who answered 13 of the 30 they were given was scored 13 / 136.
+     *
+     * Each question in the student's own stored order counts once. A theory question with parts (a, b, c) counts as the
+     * sum of its parts, because the student answers the parts, never the parent. An attempt with no stored order (very
+     * old rows) has no way to say what it was dealt, so it falls back to the whole paper, exactly as before.
+     *
+     * @param mixed $question_order the attempt's stored question_order (JSON text or array)
+     */
+    public static function achievable_marks( int $paper_id, $question_order ): float {
+        global $wpdb;
+
+        $order = is_array( $question_order ) ? $question_order : json_decode( (string) $question_order, true );
+        $ids   = is_array( $order ) ? array_values( array_unique( array_filter( array_map( 'intval', $order ) ) ) ) : [];
+
+        $paper_questions = Schema::table( 'paper_questions' );
+        $questions_t     = $wpdb->prefix . 'educbt_questions';
+        $restrict        = $ids ? ' AND pq.question_id IN (' . implode( ',', $ids ) . ')' : '';
+
+        return (float) $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT COALESCE(SUM(
+                    CASE
+                        WHEN children.total > 0 THEN children.total
+                        ELSE pq.marks
+                    END
+                ), 0)
+                 FROM {$paper_questions} pq
+                 LEFT JOIN (
+                     SELECT parent_id, SUM(marks) AS total
+                     FROM {$questions_t}
+                     WHERE parent_id IS NOT NULL AND parent_id > 0
+                     GROUP BY parent_id
+                 ) children ON children.parent_id = pq.question_id
+                 WHERE pq.paper_id = %d" . $restrict,
+                $paper_id
+            )
+        );
     }
 
     /**

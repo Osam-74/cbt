@@ -87,6 +87,7 @@ class TimetableService {
         $papers   = Schema::table( 'exam_papers' );
         $subjects = Schema::table( 'subjects_v2' );
         $classes  = Schema::table( 'classes' );
+        $levels   = Schema::table( 'class_levels' );
         $invig    = Schema::table( 'paper_invigilators' );
         $staff    = Schema::table( 'staff' );
 
@@ -95,11 +96,13 @@ class TimetableService {
                 "SELECT p.id, p.scheduled_at, p.closes_at, p.duration_seconds, p.venue, p.status,
                         p.level_id, p.department_id, p.is_practice, p.delivery_mode, p.requires_access_code, p.access_code,
                         MIN(pi.staff_id) AS invigilator_id,
-                        s.name AS subject_name, c.display_name AS class_name,
+                        s.name AS subject_name,
+                        COALESCE(NULLIF(c.display_name, ''), lv.name, '') AS class_name,
                         GROUP_CONCAT(CONCAT(st.first_name, ' ', st.last_name) SEPARATOR ', ') AS invigilators
                  FROM {$papers} p
                  INNER JOIN {$subjects} s ON s.id = p.subject_id
                  LEFT JOIN {$classes} c ON c.id = p.class_id
+                 LEFT JOIN {$levels} lv ON lv.id = COALESCE(c.level_id, p.level_id) AND lv.school_id = p.school_id
                  LEFT JOIN {$invig} pi ON pi.paper_id = p.id
                  LEFT JOIN {$staff} st ON st.id = pi.staff_id
                  WHERE p.school_id = %d AND p.series_id = %d AND p.status <> 'cancelled'

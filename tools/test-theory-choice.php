@@ -190,7 +190,13 @@ $ok( 'the maximum is what THIS student was dealt (34), not the whole pool (54)',
 $PAPER0 = $mkpaper( 0, false );
 $wpdb->update( "{$P}attempts", [ 'paper_id' => $PAPER0 ], [ 'id' => $A ] );
 $g0 = $worker->grade( $S, $A );
-$ok( 'with no choice, the maximum is the whole paper as it always was (54)', (float) ( $g0['max_score'] ?? 0 ) === 54.0, json_encode( $g0 ) );
+// 3.39.3: a student is totalled by the questions THEY were dealt on every paper, not only when a theory number was chosen.
+// (Before, a paper with no chosen number charged every student for the whole pool, so a student dealt 30 questions from a
+// pool of 90 was scored out of 136.) What still holds "as before" is an attempt with no stored order: see below.
+$ok( 'with no choice, the student is still totalled by what THEY were dealt (34), not the whole pool (54)', (float) ( $g0['max_score'] ?? 0 ) === 34.0, json_encode( $g0 ) );
+$wpdb->update( "{$P}attempts", [ 'question_order' => '' ], [ 'id' => $A ] );
+$g1 = $worker->grade( $S, $A );
+$ok( 'an attempt with no stored order falls back to the whole paper exactly as before (54)', (float) ( $g1['max_score'] ?? 0 ) === 54.0, json_encode( $g1 ) );
 $wpdb->update( "{$P}attempts", [ 'paper_id' => $PAPER ], [ 'id' => $A ] );
 
 // ── 7. on-paper: blank marking rows only for the questions dealt ──────────────────────────────────

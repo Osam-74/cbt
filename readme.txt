@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.39.2
+Stable tag: 3.39.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,14 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.39.3 =
+- Scores are now out of what each student was given. Before, a student given 30 questions from a larger bank was scored out of the whole bank, for example 13 / 136, so the percentage was far too low and so was the exam mark that went onto the report. A student is now scored out of the questions in their own paper, and a theory question with parts counts its parts.
+- The teacher's Responses page no longer numbers theory as if it were more questions. Objective questions are numbered 1, 2, 3 and the heading counts only those. Theory follows under its own heading, and each theory question shows its parts (a), (b), (c) with the student's answer and the marks for each part.
+- The examination timetable no longer leaves the Class column blank for papers the timetable builder made. It shows the class level, for example SS 1.
+- The class timetable now tells a teacher who cannot publish it who can. Only the class teacher of a class, with an active assignment, can publish its timetable. This rule is unchanged.
+- Existing results are not changed when you update. Three tools are included to look at and correct results that were already saved with the wrong total: audit-attempt-totals.php only reports, remark-attempt-totals.php shows what it would change and changes nothing until you add the word apply, and undo-attempt-totals.php puts back exactly what it changed. They never touch a student's answers or raw marks, a student still writing, or a mark a teacher typed by hand. Also included: audit-class-timetable-access.php, which only reports.
+- No database change. Nothing existing is removed.
 
 = 3.39.2 =
 - Moving a student to another class now actually moves them. Before, the screen said the move had worked but the student stayed in the old class. A student now has one place in a class for each session, and a move changes that place. If a move cannot be made, you are told so.
