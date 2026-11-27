@@ -105,7 +105,10 @@ class TheoryService {
         $paper_q   = Schema::table( 'paper_questions' );
         $questions = $wpdb->prefix . 'educbt_questions';
 
-        // The markable units: a child part where a theory question has parts, otherwise the question itself.
+        // The markable units: a child part where a theory question has parts, otherwise the question itself. A theory question
+        // whose "one mark for the whole question" switch is on (parent_graded) is ONE unit: it carries a single mark that covers
+        // the main question and all its parts, the teacher types one total, and its parts get no row of their own. Every existing
+        // question has the switch off, so it is marked part by part exactly as before.
         $wpdb->query(
             $wpdb->prepare(
                 "INSERT IGNORE INTO {$answers} (school_id, attempt_id, question_id, option_id, answer_text, is_correct, marks_awarded)
@@ -116,10 +119,11 @@ class TheoryService {
                      FROM {$paper_q} pq
                      INNER JOIN {$questions} q ON q.id = pq.question_id AND q.question_type = %s
                      WHERE pq.paper_id = %d
-                       AND NOT EXISTS (SELECT 1 FROM {$questions} c WHERE c.parent_id = q.id)
+                       AND ( NOT EXISTS (SELECT 1 FROM {$questions} c WHERE c.parent_id = q.id) OR q.parent_graded = 1 )
                      UNION
                      SELECT c.id
                      FROM {$paper_q} pq
+                     INNER JOIN {$questions} pqq ON pqq.id = pq.question_id AND pqq.parent_graded = 0
                      INNER JOIN {$questions} c ON c.parent_id = pq.question_id AND c.question_type = %s
                      WHERE pq.paper_id = %d
                  ) u
@@ -389,14 +393,20 @@ class TheoryService {
     public function on_paper_paper_for( int $school_id, int $class_id, int $subject_id ): ?array {
         global $wpdb;
 
+        // A paper belongs to a class in one of two ways. One made by hand carries that class. One built by the timetable
+        // generator carries no class (or only a representative one) and is for a whole LEVEL, so a class is matched through
+        // its level, the same key the rest of the Record Scores page uses. Matching only on the class hid the column for
+        // every generated paper.
         $row = $wpdb->get_row(
             $wpdb->prepare(
-                'SELECT id FROM ' . Schema::table( 'exam_papers' ) . "
-                 WHERE school_id = %d AND class_id = %d AND subject_id = %d AND theory_on_paper = 1 AND is_practice = 0
-                   AND status IN ( 'published', 'closed', 'completed' )
-                 ORDER BY id DESC LIMIT 1",
-                $school_id,
+                'SELECT p.id FROM ' . Schema::table( 'exam_papers' ) . ' p
+                 INNER JOIN ' . Schema::table( 'classes' ) . " c ON c.id = %d AND c.school_id = p.school_id
+                 WHERE p.school_id = %d AND p.subject_id = %d AND p.theory_on_paper = 1 AND p.is_practice = 0
+                   AND p.status IN ( 'published', 'closed', 'completed' )
+                   AND ( p.class_id = c.id OR ( ( p.class_id IS NULL OR p.class_id = 0 ) AND p.level_id = c.level_id ) )
+                 ORDER BY p.id DESC LIMIT 1",
                 $class_id,
+                $school_id,
                 $subject_id
             ),
             ARRAY_A

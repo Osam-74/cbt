@@ -714,6 +714,39 @@ class Migrations {
                 }
             }
         } );
+
+        // 13.3.0 (plugin 3.40.0) — A whole class can retake a paper without losing the first sitting.
+        //
+        // Two columns are added to the exam paper, only when missing, both defaulting to 0, so every paper that exists
+        // behaves exactly as before (0 = "not a retake, not retaken"). A class retake makes a NEW paper with the same
+        // questions and leaves the old paper, every attempt on it and every mark exactly where they are.
+        //   exam_papers.retake_of_paper_id    on the new paper: the paper it replaces
+        //   exam_papers.retaken_by_paper_id   on the old paper: the paper that replaced it
+        // Nothing is read, changed or removed.
+        $manager->register( '13.3.0', static function ( $wpdb ): void {
+            $papers = \EduCBTPro\Core\Schema::table( 'exam_papers' );
+
+            foreach ( [ 'retake_of_paper_id', 'retaken_by_paper_id' ] as $column ) {
+                if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$papers} LIKE '{$column}'" ) ) ) {
+                    $wpdb->query( "ALTER TABLE {$papers} ADD COLUMN {$column} bigint(20) unsigned NOT NULL DEFAULT 0" );
+                }
+            }
+        } );
+
+        // 13.4.0 (plugin 3.40.0) — A theory question with parts can carry ONE mark for the whole question.
+        //
+        // One column is added to the question, only when missing, defaulting to 0, so every question that exists is marked
+        // exactly as it was (part by part). 1 = the teacher switched on "one mark for the whole question": the main question's
+        // marks (say 10) cover it and all its parts together, the teacher types one total, and its parts have no mark box. It is
+        // a switch and not a guess from the question's marks, because a main question nobody gave marks takes the set's default
+        // (usually 1), and counting that as the whole mark would shrink the question. Nothing is read, changed or removed.
+        $manager->register( '13.4.0', static function ( $wpdb ): void {
+            $questions = $wpdb->prefix . 'educbt_questions';
+
+            if ( empty( $wpdb->get_col( "SHOW COLUMNS FROM {$questions} LIKE 'parent_graded'" ) ) ) {
+                $wpdb->query( "ALTER TABLE {$questions} ADD COLUMN parent_graded tinyint(1) NOT NULL DEFAULT 0" );
+            }
+        } );
     }
 
 }

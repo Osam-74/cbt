@@ -119,7 +119,7 @@ if ( $class_id > 0 && $subject_id > 0 && $component_id > 0 && $term_id > 0 ) {
                    AND p.is_practice = 0
                    AND (p.class_id = %d OR (p.class_id IS NULL AND p.level_id = %d))
                    AND (es.session_id = %d OR p.series_id IS NULL)
-                 ORDER BY p.scheduled_at DESC LIMIT 1",
+                 ORDER BY EXISTS ( SELECT 1 FROM {$attempts} ax WHERE ax.paper_id = p.id ) DESC, p.scheduled_at DESC LIMIT 1",
                 $school_id, $subject_id, $class_id, $level_id, $session_id
             ),
             ARRAY_A

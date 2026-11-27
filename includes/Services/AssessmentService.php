@@ -266,13 +266,18 @@ class AssessmentService {
 
         if ( $has_exam ) {
             $papers_t = Schema::table( 'exam_papers' );
+            // A paper belongs to a class in one of two ways: it carries that class (made by hand), or it carries no class and
+            // is for the class's whole LEVEL (built by the timetable generator). Matching only the class made the Exam column
+            // vanish for every class sitting a generated paper.
             $approved_paper = (int) $wpdb->get_var(
                 $wpdb->prepare(
-                    "SELECT COUNT(*) FROM {$papers_t}
-                     WHERE school_id = %d AND subject_id = %d AND class_id = %d
-                       AND status IN ( 'published', 'closed', 'completed' )
-                       AND is_practice = 0",
-                    $school_id, $subject_id, $class_id
+                    "SELECT COUNT(*) FROM {$papers_t} p
+                     INNER JOIN " . Schema::table( 'classes' ) . " c ON c.id = %d AND c.school_id = p.school_id
+                     WHERE p.school_id = %d AND p.subject_id = %d
+                       AND ( p.class_id = c.id OR ( ( p.class_id IS NULL OR p.class_id = 0 ) AND p.level_id = c.level_id ) )
+                       AND p.status IN ( 'published', 'closed', 'completed' )
+                       AND p.is_practice = 0",
+                    $class_id, $school_id, $subject_id
                 )
             );
 
@@ -486,7 +491,7 @@ class AssessmentService {
 
         $row = $wpdb->get_row(
             $wpdb->prepare(
-                "SELECT a.*, p.subject_id, p.class_id FROM {$attempts} a
+                "SELECT a.*, p.subject_id, p.class_id, p.level_id FROM {$attempts} a
                  INNER JOIN {$papers} p ON p.id = a.paper_id
                  WHERE a.id = %d AND a.school_id = %d",
                 $attempt_id,
@@ -506,15 +511,33 @@ class AssessmentService {
             return [ 'success' => false, 'error' => 'no_component_for_paper' ];
         }
 
+        // The student's own class, not the paper's. A paper made by hand carries its class, and then the two are the same. A
+        // paper built by the timetable generator carries no class, or only a representative one, and is for a whole LEVEL, so a
+        // student in any other class of that level has no enrolment in "the paper's class" and their exam mark never reached the
+        // report. The student's active enrolment in the paper's class is used when there is one, otherwise their active
+        // enrolment in a class of the paper's level, and the score is recorded against THAT class, which is the sheet it shows on.
+        $paper_level = absint( $row['level_id'] ?? 0 );
+        $paper_class = absint( $row['class_id'] );
+
         $enrollment = $wpdb->get_row(
             $wpdb->prepare(
-                'SELECT session_id FROM ' . Schema::table( 'enrollments' ) .
-                " WHERE student_id = %d AND class_id = %d AND status = 'active' LIMIT 1",
+                'SELECT e.session_id, e.class_id FROM ' . Schema::table( 'enrollments' ) . ' e
+                 INNER JOIN ' . Schema::table( 'classes' ) . " c ON c.id = e.class_id
+                 WHERE e.student_id = %d AND e.status = 'active'
+                   AND ( e.class_id = %d OR ( %d > 0 AND c.level_id = %d ) )
+                 ORDER BY ( e.class_id = %d ) DESC, e.id DESC LIMIT 1",
                 absint( $row['student_id'] ),
-                absint( $row['class_id'] )
+                $paper_class,
+                $paper_level,
+                $paper_level,
+                $paper_class
             ),
             ARRAY_A
         );
+
+        if ( $enrollment ) {
+            $row['class_id'] = absint( $enrollment['class_id'] );
+        }
 
         $session_id = absint( $enrollment['session_id'] ?? 0 );
         $term_id    = $this->current_term_id( $school_id );

@@ -103,6 +103,23 @@ foreach ( $ca_raw_assignments as $ca_row ) {
     if ( ! isset( $grouped_ca[ $subj_name ] ) ) {
         $grouped_ca[ $subj_name ] = [];
     }
+    // Where theory is answered on paper, the teacher has marks to record here as well. Say so, with how many students still
+    // have theory to mark, so it is not mistaken for CA only. Looked up only for a class and subject that has such a paper.
+    $ca_row['theory_paper']   = 0;
+    $ca_row['theory_waiting'] = 0;
+    $theory_paper_row         = ( new \EduCBTPro\Services\TheoryService() )->on_paper_paper_for( $school_id, (int) $ca_row['class_id'], (int) $ca_row['subject_id'] );
+
+    if ( $theory_paper_row ) {
+        $ca_row['theory_paper'] = (int) $theory_paper_row['id'];
+        $waiting                = 0;
+
+        foreach ( ( new \EduCBTPro\Services\TheoryService() )->theory_totals_by_student( $school_id, (int) $theory_paper_row['id'] ) as $t ) {
+            if ( (int) $t['marked'] < (int) $t['units'] ) { $waiting++; }
+        }
+
+        $ca_row['theory_waiting'] = $waiting;
+    }
+
     $grouped_ca[ $subj_name ][] = $ca_row;
 }
 
@@ -810,7 +827,7 @@ $educbt_body = static function () use (
             <div class="edu-card-header">
                 <h2 class="edu-card-title">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9M10 19V5M16 19v-7"/><path d="M2 19h20"/></svg>
-                    My Classes &amp; CA Recording
+                    My Classes &amp; Score Recording
                 </h2>
                 <span class="edu-pill edu-pill--published">Teaching Overview</span>
             </div>
@@ -845,8 +862,14 @@ $educbt_body = static function () use (
                                         </td>
                                         <td style="width:30%; text-align:right">
                                             <a href="<?php echo esc_url( $score_url ); ?>" class="edu-btn edu-btn--lime">
-                                                Record CA
+                                                Record Scores
                                             </a>
+                                            <?php if ( (int) $r['theory_paper'] > 0 ) : ?>
+                                                <a href="<?php echo esc_url( $score_url . '#theory' ); ?>" class="edu-btn edu-btn--ghost" style="margin-left:6px"
+                                                   title="This exam's theory is answered on paper. The marks are recorded on the Record Scores page, in the Theory column.">
+                                                    Record Theory<?php echo (int) $r['theory_waiting'] > 0 ? esc_html( ' (' . (int) $r['theory_waiting'] . ' to mark)' ) : ''; ?>
+                                                </a>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

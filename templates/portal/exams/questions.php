@@ -259,6 +259,9 @@ $min_theory     = absint( $quota_info['theory'] ?? 4 );
 $my_submissions = [];
 if ( ! $is_reviewer && ! empty( $subjects ) ) {
     $my_submissions = $approval_svc->submissions( $school_id, (int) $actor['id'] );
+} elseif ( $is_reviewer ) {
+    // School-wide staff (the people who approve) see every teacher's submissions, read-only, with the teacher named.
+    $my_submissions = $approval_svc->submissions( $school_id, 0 );
 }
 
 // Passages for the passage selector.
@@ -341,10 +344,36 @@ window.EduCBTQS = {
 
 <?php if ( ! empty( $my_submissions ) ): ?>
 <div class="educbt-card" style="margin-bottom:14px">
-    <h2 style="margin:0 0 8px;font-size:1.05rem">My Submissions</h2>
+    <?php /* educbt:submitted-status:start */ ?>
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px">
+        <h2 style="margin:0;font-size:1.05rem">Submitted Questions</h2>
+        <span class="educbt-muted" style="font-size:.8rem">what you have handed in, and what has been approved</span>
+        <span style="flex:1"></span>
+        <span id="qs-sub-filter" role="group" aria-label="Filter submissions by status" style="display:inline-flex;gap:4px;flex-wrap:wrap">
+            <?php foreach ( [ 'all' => 'All', 'awaiting' => 'Submitted', 'approved' => 'Approved', 'returned' => 'Returned', 'progress' => 'In progress' ] as $fk => $fl ) : ?>
+                <button type="button" class="educbt-btn qs-sub-filter-btn<?php echo $fk === 'all' ? ' educbt-btn--primary' : ''; ?>" data-filter="<?php echo esc_attr( $fk ); ?>" style="font-size:.75rem;padding:3px 10px"><?php echo esc_html( $fl ); ?></button>
+            <?php endforeach; ?>
+        </span>
+    </div>
+    <?php /* educbt:submitted-status:end */ ?>
     <?php foreach ( $my_submissions as $sub ): ?>
-        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:5px 0;border-bottom:1px solid var(--edu-line)">
+        <?php
+        // One status key per row, used by the filter and the pill. Same rules as the pill below.
+        $row_obj = strtolower( trim( (string) ( $sub['objective_status'] ?? '' ) ) );
+        $row_thy = strtolower( trim( (string) ( $sub['theory_status'] ?? '' ) ) );
+        if ( $row_obj === 'approved' && ( $row_thy === 'approved' || $row_thy === '' ) ) {
+            $row_key = 'approved';
+        } elseif ( $row_obj === 'returned' || $row_thy === 'returned' ) {
+            $row_key = 'returned';
+        } elseif ( in_array( $row_obj, [ 'submitted', 'under_review' ], true ) || in_array( $row_thy, [ 'submitted', 'under_review' ], true ) ) {
+            $row_key = 'awaiting';
+        } else {
+            $row_key = 'progress';
+        }
+        ?>
+        <div class="qs-sub-row" data-status="<?php echo esc_attr( $row_key ); ?>" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:5px 0;border-bottom:1px solid var(--edu-line)">
             <span style="font-weight:600"><?php echo esc_html( (string) ( $sub['subject_name'] ?? 'Subject' ) ); ?>
+                <?php if ( $is_reviewer && ! empty( $sub['teacher_name'] ) ) : ?><span style="font-weight:400;color:var(--edu-muted)">(<?php echo esc_html( (string) $sub['teacher_name'] ); ?>)</span><?php endif; ?>
                 <?php if ( ! empty( $sub['level_name'] ) ): ?>
                     <span style="font-weight:400;color:var(--edu-muted)"> — <?php echo esc_html( (string) $sub['level_name'] ); ?></span>
                 <?php endif; ?>
@@ -379,11 +408,38 @@ window.EduCBTQS = {
             }
             ?>
             <span class="educbt-pill <?php echo esc_attr( $status_pill ); ?>"><?php echo esc_html( $status_text ); ?></span>
+            <?php if ( (int) ( $sub['approved'] ?? 0 ) + (int) ( $sub['pending'] ?? 0 ) + (int) ( $sub['revision'] ?? 0 ) > 0 ) : ?>
+                <span style="font-size:.75rem;color:var(--edu-muted)"><?php
+                    // "Awaiting review" is only true once the set has been handed in; before that the same questions are simply not submitted yet.
+                    $pending_word = $row_key === 'progress' ? 'not yet submitted' : 'awaiting';
+                    echo esc_html( (int) $sub['approved'] . ' approved · ' . (int) $sub['pending'] . ' ' . $pending_word . ( (int) $sub['revision'] > 0 ? ' · ' . (int) $sub['revision'] . ' returned' : '' ) );
+                ?></span>
+            <?php endif; ?>
             <?php if ( ! empty( $sub['submitted_at'] ) && $sub['submitted_at'] !== '0000-00-00 00:00:00' ): ?>
                 <span style="font-size:.75rem;color:var(--edu-muted)">submitted <?php echo esc_html( mysql2date( 'M j, g:i A', (string) $sub['submitted_at'] ) ); ?></span>
             <?php endif; ?>
         </div>
     <?php endforeach; ?>
+    <p id="qs-sub-empty" class="educbt-muted" style="display:none;margin:8px 0 0;font-size:.85rem">Nothing here yet.</p>
+    <script>
+    (function () {
+        var btns = document.querySelectorAll('.qs-sub-filter-btn');
+        var rows = document.querySelectorAll('.qs-sub-row');
+        var none = document.getElementById('qs-sub-empty');
+        btns.forEach(function (b) {
+            b.addEventListener('click', function () {
+                var f = b.getAttribute('data-filter'), shown = 0;
+                btns.forEach(function (x) { x.classList.toggle('educbt-btn--primary', x === b); });
+                rows.forEach(function (r) {
+                    var on = f === 'all' || r.getAttribute('data-status') === f;
+                    r.style.display = on ? 'flex' : 'none';
+                    if (on) shown++;
+                });
+                if (none) none.style.display = shown ? 'none' : 'block';
+            });
+        });
+    })();
+    </script>
 </div>
 <?php endif; ?>
 
@@ -2472,6 +2528,7 @@ window.EduCBTQS = {
             html += '<div><label class="educbt-muted" style="font-size:.8rem">Marking Guide / Model Answer (markers only)</label>';
             html += '<textarea id="qe-guide" class="educbt-input" rows="2" style="width:100%;margin-top:3px" placeholder="What a correct answer should contain…"></textarea></div>';
             html += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:.85rem;font-weight:500;cursor:pointer;margin-top:8px"><input type="checkbox" id="qe-compulsory" style="width:auto;margin-top:3px"><span>Compulsory <span class="educbt-muted" style="font-weight:400">(every student gets this question)</span></span></label>';
+            html += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:.85rem;font-weight:500;cursor:pointer;margin-top:6px"><input type="checkbox" id="qe-parent-graded" style="width:auto;margin-top:3px"><span>One mark for the whole question <span class="educbt-muted" style="font-weight:400">(the marks above cover the main question and all its sub-questions together, and the teacher types one total. Leave off to mark each sub-question separately)</span></span></label>';
         } else {
             // Short options sit side by side, the way WAEC prints them; full
             // sentences stack. A four-across grid of one-word options is far quicker
@@ -2671,12 +2728,20 @@ window.EduCBTQS = {
                 // alongside instead of writing over anything.
                 const total = subItems.reduce(function(s, i) { return s + (i.marks || 0); }, 0);
                 const label = el('qe-sub-total');
+                const whole = el('qe-parent-graded');
+                const wholeMarks = el('qe-marks');
                 if (label) {
-                    label.textContent = subItems.length
-                        ? 'Sub-questions total: ' + total + ' marks'
-                        : '';
+                    label.textContent = !subItems.length
+                        ? ''
+                        : (whole && whole.checked)
+                            ? 'One mark for the whole question: ' + ((wholeMarks && wholeMarks.value) || 0) + ' marks. The sub-questions are not marked separately.'
+                            : 'Sub-questions total: ' + total + ' marks';
                 }
             }
+            const wholeBox = el('qe-parent-graded');
+            if (wholeBox) { wholeBox.addEventListener('change', updateSubTotal); }
+            const wholeMarksBox = el('qe-marks');
+            if (wholeMarksBox) { wholeMarksBox.addEventListener('input', updateSubTotal); }
             el('qe-add-sub').addEventListener('click', function() {
                 subItems.push({ text: '', marks: 1 });
                 renderSubItems();
@@ -2785,6 +2850,8 @@ window.EduCBTQS = {
             if (guide) data.marking_guide = guide.value.trim();
             const compulsoryBox = el('qe-compulsory');
             data.is_compulsory = (compulsoryBox && compulsoryBox.checked) ? 1 : 0;
+            const parentGradedBox = el('qe-parent-graded');
+            data.parent_graded = (parentGradedBox && parentGradedBox.checked) ? 1 : 0;
             // Sub-questions
             const subContainer = el('qe-sub-items');
             if (subContainer && subContainer.style.display !== 'none') {
@@ -2853,6 +2920,8 @@ window.EduCBTQS = {
         if (guide) guide.value = '';
         const compulsoryReset = el('qe-compulsory');
         if (compulsoryReset) compulsoryReset.checked = false;
+        const parentGradedReset = el('qe-parent-graded');
+        if (parentGradedReset) parentGradedReset.checked = false;
         document.querySelectorAll('.qe-opt').forEach(function(inp) { inp.value = ''; });
         document.querySelectorAll('input[name="qe-correct"]').forEach(function(r) { r.checked = false; });
 
@@ -4012,6 +4081,7 @@ window.EduCBTQS = {
             html += '<label class="educbt-muted" style="font-size:.8rem">Marking Guide / Model Answer (markers only)</label>';
             html += '<textarea class="educbt-input qs-edit-guide" rows="2" style="width:100%;margin-bottom:6px">' + esc(q.marking_guide || '') + '</textarea>';
             html += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:.85rem;font-weight:500;cursor:pointer;margin-bottom:6px"><input type="checkbox" class="qs-edit-compulsory" style="width:auto;margin-top:3px"' + (parseInt(q.is_compulsory || 0) ? ' checked' : '') + '><span>Compulsory <span class="educbt-muted" style="font-weight:400">(every student gets this question)</span></span></label>';
+            html += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:.85rem;font-weight:500;cursor:pointer;margin-bottom:6px"><input type="checkbox" class="qs-edit-parent-graded" style="width:auto;margin-top:3px"' + (parseInt(q.parent_graded || 0) ? ' checked' : '') + '><span>One mark for the whole question <span class="educbt-muted" style="font-weight:400">(the marks above cover the main question and all its sub-questions together, and the teacher types one total. Cannot be changed once the question is in an exam paper)</span></span></label>';
         }
 
         // For objective: Marks + Save/Cancel at the bottom
@@ -4145,6 +4215,8 @@ window.EduCBTQS = {
                 data.marking_guide = card.querySelector('.qs-edit-guide').value;
                 var editCompulsory = card.querySelector('.qs-edit-compulsory');
                 if (editCompulsory) { data.is_compulsory = editCompulsory.checked ? 1 : 0; }
+                var editParentGraded = card.querySelector('.qs-edit-parent-graded');
+                if (editParentGraded) { data.parent_graded = editParentGraded.checked ? 1 : 0; }
                 data.sub_items = editSubs.filter(function(s) { return s.text.trim() !== ''; });
             }
             if (isObj) {

@@ -561,6 +561,13 @@ $type = (string) ( $result['type'] ?? '' );
         <table class="educbt-table"><tr><td>New access code</td><td><code style="font-size:16px;font-weight:700;letter-spacing:2px"><?php echo esc_html( (string) $result['access_code'] ); ?></code></td></tr></table>
         <p class="educbt-muted">The old code no longer works. Share this new one with the invigilator.</p>
 
+    <?php elseif ( $type === 'retake_created' ) : ?>
+        <h2>Retake set for <?php echo esc_html( (string) ( $result['when'] ?? '' ) ); ?></h2>
+        <p class="educbt-muted">The retake is in the timetable now, waiting to be published. Students cannot see it yet.
+            Check the date, time and invigilator, then press Publish when it is time to make it live.
+            The first sitting, every student's answers and every mark are exactly as they were.
+            Do not press Regenerate to add it: the retake is already there.</p>
+
     <?php elseif ( $type === 'rescheduled' ) : ?>
         <h2>Paper rescheduled</h2>
         <p class="educbt-muted"><?php echo esc_html( (string) ( $result['message'] ?? 'The paper has been moved.' ) ); ?></p>

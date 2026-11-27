@@ -238,7 +238,7 @@ $educbt_body = static function () use ( $flash, $pairs, $students, $components, 
                             </th>
                         <?php endforeach; ?>
                         <?php if ( $theory_paper ) : ?>
-                            <th style="width:120px;text-align:center;white-space:nowrap" title="Theory answered on paper. These marks are already included in the Exam column.">
+                            <th id="theory" style="width:120px;text-align:center;white-space:nowrap" title="Theory answered on paper. These marks are already included in the Exam column.">
                                 Theory
                                 <span class="educbt-muted" style="font-weight:normal;font-size:.78em">· on paper</span>
                             </th>

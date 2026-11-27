@@ -3,7 +3,7 @@
  * Plugin Name: EduCBT Pro
  * Plugin URI:  https://deodevs.com/educbt-pro
  * Description: Enterprise Multi-School CBT, School Management, Results & Academic Intelligence Platform for WordPress.
- * Version:     3.39.4
+ * Version:     3.40.0
  * Author:      DeoDevs Team
  * Author URI:  https://deodevs.com
  * Text Domain: educbt-pro
@@ -60,7 +60,7 @@ delete_option( 'educbt_pro_duplicate_paths' );
 define( 'EDUCBT_PRO_LOADED', true );
 
 define( 'EDUCBT_PRO_FILE', __FILE__ );
-define( 'EDUCBT_PRO_VERSION', '3.39.4' );
+define( 'EDUCBT_PRO_VERSION', '3.40.0' );
 define( 'EDUCBT_PRO_DIR', plugin_dir_path( __FILE__ ) );
 
 // Aliases used by the Phase 10 templates. PATH mirrors DIR; URL is needed to

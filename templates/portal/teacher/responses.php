@@ -75,7 +75,7 @@ $placeholders = implode( ',', array_fill( 0, count( $order ), '%d' ) );
 
 $questions = (array) $wpdb->get_results(
     $wpdb->prepare(
-        "SELECT id, question_text, image_reference, question_type, marks, passage_id
+        "SELECT id, question_text, image_reference, question_type, marks, parent_graded, passage_id
          FROM {$questions_t} WHERE id IN ({$placeholders})",
         $order
     ),
@@ -326,7 +326,7 @@ $educbt_body = static function () use (
 
             <?php if ( $theory_ids ) : ?>
                 <h3 style="margin:26px 0 4px;font-size:1.05rem">Theory</h3>
-                <p class="educbt-muted" style="margin:0 0 6px;font-size:.85rem">Each question is answered in its parts. The marks are the teacher's.</p>
+                <p class="educbt-muted" style="margin:0 0 6px;font-size:.85rem">Each question is answered in its parts, or marked as one for the whole question. The marks are the teacher's.</p>
                 <?php
                 $t_num = 0;
                 foreach ( $theory_ids as $tid ) :
@@ -345,6 +345,29 @@ $educbt_body = static function () use (
                         <?php endif; ?>
 
                         <?php if ( $parts ) : ?>
+                            <?php /* educbt:theory-parts:start */ ?>
+                            <?php /* educbt:parent-own-marks:start */ ?>
+                            <?php
+                            // A question with parts is gradable in its own right when it carries marks of its own. One written
+                            // only as an instruction has none (0), and one whose marks only repeat its parts' sum is older data: neither
+                            // shows an answer box, exactly as before.
+                            // Gradable in its own right only when the teacher switched that on for this main question.
+                            $own_marks = (float) $tq['marks'];
+                            if ( ! empty( $tq['parent_graded'] ) ) :
+                                $own_award = isset( $t_ans['marks_awarded'] ) && $t_ans['marks_awarded'] !== null ? (float) $t_ans['marks_awarded'] : null;
+                                ?>
+                                <div style="margin:0 0 14px 0">
+                                    <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:10px 14px;margin-bottom:6px">
+                                        <div style="font-size:.75rem;color:#666;margin-bottom:4px">Student's answer:</div>
+                                        <div style="white-space:pre-wrap;font-size:.9rem"><?php echo esc_html( (string) ( $t_ans['answer_text'] ?? '' ) !== '' ? (string) $t_ans['answer_text'] : '(not answered)' ); ?></div>
+                                    </div>
+                                    <div style="font-size:.8rem;color:<?php echo $own_award === null ? '#b45309' : '#666'; ?>">
+                                        <?php if ( $own_award === null ) : ?>Not yet graded · one mark of <?php echo esc_html( (string) $own_marks ); ?> for the whole question
+                                        <?php else : ?>Awarded: <strong><?php echo esc_html( (string) $own_award ); ?></strong> / <?php echo esc_html( (string) $own_marks ); ?> marks for the whole question<?php endif; ?>
+                                    </div>
+                                </div>
+                            <?php endif; ?>
+                            <?php /* educbt:parent-own-marks:end */ ?>
                             <?php foreach ( $parts as $pi => $part ) :
                                 $pa      = $answers_by_q[ (int) $part['id'] ] ?? null;
                                 $label   = trim( (string) $part['part_label'] );
@@ -354,6 +377,7 @@ $educbt_body = static function () use (
                                 ?>
                                 <div style="margin:0 0 12px 18px">
                                     <p style="margin:0 0 6px;font-weight:500"><strong>(<?php echo esc_html( $label ); ?>)</strong> <?php echo wp_kses_post( wp_strip_all_tags( (string) $part['question_text'] ) ); ?></p>
+                                    <?php if ( empty( $tq['parent_graded'] ) ) : ?>
                                     <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:10px 14px;margin-bottom:6px">
                                         <div style="font-size:.75rem;color:#666;margin-bottom:4px">Student's answer:</div>
                                         <div style="white-space:pre-wrap;font-size:.9rem"><?php echo esc_html( (string) ( $pa['answer_text'] ?? '' ) !== '' ? (string) $pa['answer_text'] : '(not answered)' ); ?></div>
@@ -362,8 +386,10 @@ $educbt_body = static function () use (
                                         <?php if ( $p_award === null ) : ?>Not yet graded · <?php echo esc_html( (string) $p_marks ); ?> mark<?php echo $p_marks != 1 ? 's' : ''; ?>
                                         <?php else : ?>Awarded: <strong><?php echo esc_html( (string) $p_award ); ?></strong> / <?php echo esc_html( (string) $p_marks ); ?> marks<?php endif; ?>
                                     </div>
+                                    <?php endif; ?>
                                 </div>
                             <?php endforeach; ?>
+                            <?php /* educbt:theory-parts:end */ ?>
                         <?php else : ?>
                             <?php
                             $t_award = isset( $t_ans['marks_awarded'] ) && $t_ans['marks_awarded'] !== null ? (float) $t_ans['marks_awarded'] : null;

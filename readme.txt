@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.39.4
+Stable tag: 3.40.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,15 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.40.0 =
+- Retake a whole class. Beside Schedule on the timetable there is now a Retake button. Management sets the new date and time, the paper is unpublished, the sat sessions are cleared for the class, and the questions are kept. You are then offered to regenerate the timetable. The first sitting's scores are not lost: each student's earlier result stays on record.
+- Regenerate on the timetable is now safe. It no longer deletes papers that have already been sat.
+- One mark for a whole theory question. In the question editor, a theory question with parts has a new box, "One mark for the whole question". When it is on, the question's marks (for example 10) cover the main question and all its parts together. The teacher types one total per student, the parts are shown to read and have no mark box, and the question counts as one question. When it is off, which is how every existing question stays, each part is marked separately exactly as before. The box cannot be changed once the question is in an exam paper.
+- Record Scores and the Responses page follow the same rule: one box for a whole-question theory, and its parts listed without answer lines. A total above the question's marks is refused.
+- Submitted Questions. The panel at the top of the Question Bank now shows what has been handed in and what has been approved, with a filter (All, Submitted, Approved, Returned, In progress) and a count per subject. Exam officers and administrators see every teacher's submissions, with the teacher named.
+- The teacher dashboard entry for class recording now covers theory marks too, with a button into the recording session.
+- Two small database additions (a retake date on the paper, and the whole-question switch on the question). Both are added only if missing and default to off. Nothing existing is changed or removed.
 
 = 3.39.4 =
 - Record Scores now has a Theory column for a subject whose exam is theory answered on paper. It shows each student's theory mark out of its total, "Not marked" when nothing has been entered, and "Not sat" for a student who did not sit. Where a student has one theory mark, the teacher types it in the box and presses Save scores. Where a question has parts (a, b, c), "Enter marks" opens the marking sheet and the total appears in the column as the parts are entered.

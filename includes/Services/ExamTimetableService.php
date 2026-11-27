@@ -289,10 +289,19 @@ class ExamTimetableService {
         // When regenerating, delete old papers and invigilators for this series
         // so invigilators are re-assigned and manual adjustments are reset.
         if ( $regenerate ) {
-            $invig_t = Schema::table( 'paper_invigilators' );
+            $invig_t  = Schema::table( 'paper_invigilators' );
+            $attempts = Schema::table( 'attempts' );
+
+            // Only a paper nothing depends on may be replaced. A paper a student has started or sat, a retake, and a paper that
+            // a retake replaced all carry results or history, and deleting one would leave every attempt on it pointing at a
+            // paper that no longer exists, so those students' results would vanish from every list. They stay where they are,
+            // and the "already scheduled" check below then leaves their subject alone instead of building a second paper.
             $paper_ids = (array) $wpdb->get_col(
                 $wpdb->prepare(
-                    "SELECT id FROM {$papers} WHERE school_id = %d AND series_id = %d AND status <> 'cancelled'",
+                    "SELECT p.id FROM {$papers} p
+                     WHERE p.school_id = %d AND p.series_id = %d AND p.status <> 'cancelled'
+                       AND p.retake_of_paper_id = 0 AND p.retaken_by_paper_id = 0
+                       AND NOT EXISTS ( SELECT 1 FROM {$attempts} a WHERE a.paper_id = p.id )",
                     $school_id,
                     $series_id
                 )
@@ -300,13 +309,7 @@ class ExamTimetableService {
             if ( ! empty( $paper_ids ) ) {
                 $pid_list = implode( ',', array_map( 'absint', $paper_ids ) );
                 $wpdb->query( "DELETE FROM {$invig_t} WHERE paper_id IN ({$pid_list})" );
-                $wpdb->query(
-                    $wpdb->prepare(
-                        "DELETE FROM {$papers} WHERE school_id = %d AND series_id = %d AND status <> 'cancelled'",
-                        $school_id,
-                        $series_id
-                    )
-                );
+                $wpdb->query( "DELETE FROM {$papers} WHERE school_id = {$school_id} AND id IN ({$pid_list})" );
             }
         }
 

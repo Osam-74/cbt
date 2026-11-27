@@ -95,6 +95,7 @@ class TimetableService {
             $wpdb->prepare(
                 "SELECT p.id, p.scheduled_at, p.closes_at, p.duration_seconds, p.venue, p.status,
                         p.level_id, p.department_id, p.is_practice, p.delivery_mode, p.requires_access_code, p.access_code,
+                        p.retake_of_paper_id, p.retaken_by_paper_id,
                         MIN(pi.staff_id) AS invigilator_id,
                         s.name AS subject_name,
                         COALESCE(NULLIF(c.display_name, ''), lv.name, '') AS class_name,

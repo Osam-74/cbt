@@ -239,7 +239,7 @@ class QuestionSetService {
         $numbers = [
             'question_set_id' => '%d', 'school_id' => '%d', 'subject_id' => '%d', 'created_by_staff' => '%d',
             'passage_id' => '%d', 'passage_position' => '%d', 'sequence' => '%d', 'parent_id' => '%d',
-            'marks' => '%f', 'is_compulsory' => '%d',
+            'marks' => '%f', 'is_compulsory' => '%d', 'parent_graded' => '%d',
         ];
 
         return array_map( static fn( string $c ): string => $numbers[ $c ] ?? '%s', $columns );
@@ -349,6 +349,12 @@ class QuestionSetService {
         // Compulsory: every student gets this theory question. Only a theory question can carry the tick.
         if ( $question_type === 'theory' ) {
             $insert_data['is_compulsory'] = ! empty( $data['is_compulsory'] ) ? 1 : 0;
+        }
+
+        // Graded in its own right: a theory question with parts that carries marks of its own as well as its parts' marks.
+        // Off unless the teacher switches it on, so a main question that is only an instruction stays one.
+        if ( $question_type === 'theory' ) {
+            $insert_data['parent_graded'] = ! empty( $data['parent_graded'] ) ? 1 : 0;
         }
 
         // Each column gets its own format, looked up BY NAME. The old hand-counted list drifted by one slot, so a
@@ -576,6 +582,24 @@ class QuestionSetService {
         // already refuses a locked set above). Only a theory question can carry it.
         if ( array_key_exists( 'is_compulsory', $data ) && (string) ( $set['exam_type'] ?? '' ) === 'theory' ) {
             $update['is_compulsory'] = ! empty( $data['is_compulsory'] ) ? 1 : 0;
+        }
+        // The same for "graded in its own right". It changes how the question is totalled, so it can only CHANGE while the set is
+        // still the teacher's (the locked-set refusal above) and the question is in no exam paper and has no answer on it. Saving
+        // the value it already has is always fine: the editor sends it with every save.
+        if ( array_key_exists( 'parent_graded', $data ) && (string) ( $set['exam_type'] ?? '' ) === 'theory' ) {
+            $want    = ! empty( $data['parent_graded'] ) ? 1 : 0;
+            $current = (int) $wpdb->get_var( $wpdb->prepare( "SELECT parent_graded FROM {$questions} WHERE id = %d AND school_id = %d", $question_id, $school_id ) );
+
+            if ( $want !== $current ) {
+                $used = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::table( 'paper_questions' ) . ' WHERE question_id = %d', $question_id ) )
+                      + (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::table( 'attempt_answers' ) . ' WHERE question_id = %d', $question_id ) );
+
+                if ( $used > 0 ) {
+                    return [ 'success' => false, 'error' => 'parent_graded_locked' ];
+                }
+
+                $update['parent_graded'] = $want;
+            }
         }
         if ( isset( $data['difficulty'] ) ) {
             $update['difficulty'] = sanitize_key( (string) $data['difficulty'] );

@@ -70,6 +70,7 @@ class PortalActions {
         add_action( 'admin_post_educbt_delete_paper', [ $this, 'delete_paper' ] );
         add_action( 'admin_post_educbt_delete_examination', [ $this, 'delete_examination' ] );
         add_action( 'admin_post_educbt_reschedule_paper', [ $this, 'reschedule_paper' ] );
+        add_action( 'admin_post_educbt_retake_paper', [ $this, 'retake_paper' ] );
         add_action( 'admin_post_educbt_regenerate_access_code', [ $this, 'regenerate_access_code' ] );
         add_action( 'admin_post_educbt_duplicate_question', [ $this, 'duplicate_question' ] );
         add_action( 'admin_post_educbt_flag_notification', [ $this, 'flag_notification' ] );
@@ -5028,6 +5029,71 @@ class PortalActions {
         }
 
         $this->succeed( [ 'type' => 'rescheduled' ] );
+    }
+
+    /**
+     * The whole class retakes a paper. Makes a NEW paper from the one that was sat and leaves the first sitting alone.
+     *
+     * Management only, the same permission as rescheduling. The retake is created waiting to be published, so nothing reaches
+     * students until management publishes it. See ExamPaperService::retake_paper for what is copied and what is kept.
+     */
+    public function retake_paper(): void {
+        [ $school_id ] = $this->context( 'educbt_retake_paper' );
+
+        if ( ! Gate::allows( Capabilities::MANAGE_PAPERS ) ) {
+            $this->fail( 'You do not have permission to set a class retake.' );
+        }
+
+        $paper_id = absint( $_POST['paper_id'] ?? 0 );
+        $raw      = sanitize_text_field( (string) ( $_POST['retake_at'] ?? '' ) );
+
+        if ( $paper_id <= 0 || $raw === '' ) {
+            $this->fail( 'Please choose the date and time for the retake.' );
+        }
+
+        $local = str_replace( 'T', ' ', $raw ) . ':00';
+        $gmt   = get_gmt_from_date( $local );
+
+        if ( ! $gmt || strtotime( $gmt . ' UTC' ) <= 0 ) {
+            $this->fail( 'That date and time is not valid.' );
+        }
+
+        if ( strtotime( $gmt . ' UTC' ) <= time() ) {
+            $this->fail( 'A retake must be set for a time that is still ahead.' );
+        }
+
+        $minutes = absint( $_POST['duration_minutes'] ?? 0 );
+        $closes  = sanitize_text_field( (string) ( $_POST['closes_at'] ?? '' ) );
+        $closes  = $closes !== '' ? get_gmt_from_date( str_replace( 'T', ' ', $closes ) . ':00' ) : '';
+
+        $result = ( new \EduCBTPro\Services\ExamPaperService() )->retake_paper(
+            $school_id,
+            $paper_id,
+            $gmt,
+            $minutes > 0 ? min( 300, max( 5, $minutes ) ) * 60 : 0,
+            $closes ?: ''
+        );
+
+        if ( empty( $result['success'] ) ) {
+            $error = (string) ( $result['error'] ?? '' );
+            $reasons = [
+                'already_retaken'                      => 'This paper has already been set for a retake. Use the retake paper in the timetable.',
+                'not_yet_sat'                          => 'Only a paper the class has already sat can be retaken. Use Reschedule to move a paper that has not been sat.',
+                'practice_papers_use_the_student_reset' => 'A practice test is retaken one student at a time, from Test/Exam Sessions.',
+                'invalid_date'                         => 'That date and time is not valid.',
+                'no_duration'                          => 'The retake needs a duration.',
+                'could_not_copy_questions'             => 'The questions could not be copied, so nothing was changed.',
+            ];
+
+            if ( $error === 'clash' ) {
+                $c = (array) ( $result['clash'] ?? [] );
+                $this->fail( sprintf( 'That time clashes with %s for %s. Choose another time. Nothing was changed.', $c['subject_name'] ?? 'another exam', $c['class_name'] ?? 'this class' ) );
+            }
+
+            $this->fail( ( $reasons[ $error ] ?? 'The retake could not be set up.' ) . ' Nothing was changed.' );
+        }
+
+        $this->succeed( [ 'type' => 'retake_created', 'paper_id' => (int) $result['paper_id'], 'when' => wp_date( 'D j M Y, g:ia', strtotime( $gmt . ' UTC' ) ) ] );
     }
 
     /**

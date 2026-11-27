@@ -190,8 +190,12 @@ final class TheoryChoice {
      * who answered 13 of the 30 they were given was scored 13 / 136.
      *
      * Each question in the student's own stored order counts once. A theory question with parts (a, b, c) counts as the
-     * sum of its parts, because the student answers the parts, never the parent. An attempt with no stored order (very
-     * old rows) has no way to say what it was dealt, so it falls back to the whole paper, exactly as before.
+     * sum of its parts, unless the teacher switched on "one mark for the whole question" (questions.parent_graded). Then the
+     * question counts as that single mark (say 10 for the main question and all five parts together) and its parts are not
+     * added. It is a switch and not a guess from the number: a main question nobody gave marks takes the set's default
+     * (usually 1), and treating that as the whole mark would shrink the question. Every question that exists has the switch
+     * off, so its total is exactly what it was. An attempt with no stored order (very old rows) has no way to say what it was
+     * dealt, so it falls back to the whole paper, exactly as before.
      *
      * @param mixed $question_order the attempt's stored question_order (JSON text or array)
      */
@@ -209,11 +213,13 @@ final class TheoryChoice {
             $wpdb->prepare(
                 "SELECT COALESCE(SUM(
                     CASE
+                        WHEN pq_q.parent_graded = 1 THEN COALESCE(pq.marks, 0)
                         WHEN children.total > 0 THEN children.total
                         ELSE pq.marks
                     END
                 ), 0)
                  FROM {$paper_questions} pq
+                 INNER JOIN {$questions_t} pq_q ON pq_q.id = pq.question_id
                  LEFT JOIN (
                      SELECT parent_id, SUM(marks) AS total
                      FROM {$questions_t}

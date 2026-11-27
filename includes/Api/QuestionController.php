@@ -936,6 +936,7 @@ class QuestionController {
             'stem_image_id' => (string) ( $request->get_param( 'stem_image_id' ) ?? '' ),
             // Theory only: every student gets this question.
             'is_compulsory' => ! empty( $request->get_param( 'is_compulsory' ) ) ? 1 : 0,
+            'parent_graded' => ! empty( $request->get_param( 'parent_graded' ) ) ? 1 : 0,
         ];
 
         $scope      = new Scope();
@@ -1019,6 +1020,10 @@ class QuestionController {
             $data['is_compulsory'] = ! empty( $request->get_param( 'is_compulsory' ) ) ? 1 : 0;
         }
 
+        if ( $request->get_param( 'parent_graded' ) !== null ) {
+            $data['parent_graded'] = ! empty( $request->get_param( 'parent_graded' ) ) ? 1 : 0;
+        }
+
         foreach ( [ 'explanation', 'marking_guide' ] as $key ) {
             $value = $request->get_param( $key );
             if ( $value !== null ) {
@@ -1037,6 +1042,7 @@ class QuestionController {
                 'not_assigned'       => 'You are not assigned to this subject/class.',
                 'set_not_found'      => 'Question set not found.',
                 'question_not_found' => 'That question is not in this set.',
+                'parent_graded_locked' => 'This question is already in an exam paper or has been answered, so whether the main question carries its own marks can no longer be changed.',
                 'passage_not_found'  => 'That passage was not found.',
                 'passage_required'   => 'Cloze, comprehension and summary questions are written about a passage. Choose or add the passage first.',
                 'no_correct_answer'  => 'Mark which option is correct.',

@@ -106,6 +106,10 @@ if ( $term_f > 0 ) {
     $params[] = $term_f;
 }
 
+// A paper the whole class has since retaken is finished with: its sittings stay in the database (the first result is kept), but
+// they leave this live list so only the retake's sittings are shown.
+$where[] = 'p.retaken_by_paper_id = 0';
+
 $where_sql = implode( ' AND ', $where );
 
 // Get attempts with student, paper, subject, class info

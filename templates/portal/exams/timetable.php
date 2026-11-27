@@ -203,6 +203,10 @@ $educbt_body = static function () use ( $series, $series_id, $grouped, $flash, $
                     $paper_id         = (int) $p['id'];
                     $current_dt       = (string) $p['scheduled_at'];
                     $current_dt_local = (string) ( $p['scheduled_at_local'] ?? str_replace( ' ', 'T', substr( $current_dt, 0, 16 ) ) );
+                    // A class retake is offered only for an official exam the class has sat and that has not already been replaced.
+                    $can_retake       = $can_manage && ( new \EduCBTPro\Services\ExamPaperService() )->retake_refusal( $p ) === '';
+                    $is_retake        = (int) ( $p['retake_of_paper_id'] ?? 0 ) > 0;
+                    $was_retaken      = (int) ( $p['retaken_by_paper_id'] ?? 0 ) > 0;
                     ?>
                     <tr>
                         <td><?php echo esc_html( wp_date( 'j M Y', strtotime( (string) $current_dt . ' UTC' ) ) ); ?></td>
@@ -217,7 +221,9 @@ $educbt_body = static function () use ( $series, $series_id, $grouped, $flash, $
                                 echo esc_html( $time_start );
                             }
                         ?></td>
-                        <td><strong><?php echo esc_html( (string) $p['subject_name'] ); ?></strong></td>
+                        <td><strong><?php echo esc_html( (string) $p['subject_name'] ); ?></strong>
+                            <?php if ( $is_retake ) : ?><br><span class="educbt-pill" style="font-size:.72em">Retake</span><?php endif; ?>
+                            <?php if ( $was_retaken ) : ?><br><span class="educbt-muted no-print" style="font-size:.78em">First sitting. A retake is set.</span><?php endif; ?></td>
                         <td><?php echo esc_html( (string) $p['class_name'] ); ?></td>
                         <td class="no-print"><?php echo esc_html( (string) round( (int) $p['duration_seconds'] / 60 ) ); ?> min</td>
                         <td class="no-print" style="white-space:nowrap">
@@ -250,9 +256,42 @@ $educbt_body = static function () use ( $series, $series_id, $grouped, $flash, $
                             <?php if ( $can_manage ) : ?>
                                 <button type="button" class="educbt-btn" style="padding:4px 10px;font-size:12.5px"
                                         onclick="var r=document.getElementById('resched-<?php echo esc_attr( (string) $paper_id ); ?>');r.style.display=(r.style.display==='none'?'':'none')">Reschedule</button>
+                                <?php if ( $can_retake ) : ?>
+                                    <button type="button" class="educbt-btn" style="padding:4px 10px;font-size:12.5px"
+                                            title="The whole class sits this paper again. The first sitting and every mark are kept."
+                                            onclick="var r=document.getElementById('retake-<?php echo esc_attr( (string) $paper_id ); ?>');r.style.display=(r.style.display==='none'?'':'none')">Retake</button>
+                                <?php endif; ?>
                             <?php endif; ?>
                         </td>
                     </tr>
+                    <?php if ( $can_retake ) : ?>
+                    <tr id="retake-<?php echo esc_attr( (string) $paper_id ); ?>" class="no-print" style="display:none">
+                        <td colspan="9" style="background:var(--edu-bg)">
+                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="educbt-form" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"
+                                  onsubmit="return confirm('Set this paper for a retake by the whole class?\n\nA new paper with the same questions is added to the timetable, waiting to be published. The first sitting, every student\'s answers and every mark are kept.');">
+                                <input type="hidden" name="action" value="educbt_retake_paper">
+                                <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $paper_id ); ?>">
+                                <input type="hidden" name="series_id" value="<?php echo esc_attr( (string) $series_id ); ?>">
+                                <?php wp_nonce_field( 'educbt_retake_paper' ); ?>
+                                <div>
+                                    <label for="retake-at-<?php echo esc_attr( (string) $paper_id ); ?>">Retake date &amp; time</label>
+                                    <input type="datetime-local" id="retake-at-<?php echo esc_attr( (string) $paper_id ); ?>" name="retake_at" required>
+                                </div>
+                                <div>
+                                    <label for="retake-dur-<?php echo esc_attr( (string) $paper_id ); ?>">Duration (minutes)</label>
+                                    <input type="number" id="retake-dur-<?php echo esc_attr( (string) $paper_id ); ?>" name="duration_minutes" min="5" max="300" step="5"
+                                           value="<?php echo esc_attr( (string) max( 5, (int) round( (int) $p['duration_seconds'] / 60 ) ) ); ?>" required>
+                                </div>
+                                <div>
+                                    <label for="retake-close-<?php echo esc_attr( (string) $paper_id ); ?>">Closes at (optional)</label>
+                                    <input type="datetime-local" id="retake-close-<?php echo esc_attr( (string) $paper_id ); ?>" name="closes_at">
+                                </div>
+                                <button type="submit" class="educbt-btn educbt-btn--primary">Set retake</button>
+                                <small class="educbt-muted" style="flex-basis:100%">The whole class sits this paper again. It is added here waiting to be published, and students cannot see it until you publish it. Nothing from the first sitting is removed.</small>
+                            </form>
+                        </td>
+                    </tr>
+                    <?php endif; ?>
                     <?php if ( $can_manage ) : ?>
                     <tr id="resched-<?php echo esc_attr( (string) $paper_id ); ?>" class="no-print" style="display:none">
                         <td colspan="9" style="background:var(--edu-bg)">

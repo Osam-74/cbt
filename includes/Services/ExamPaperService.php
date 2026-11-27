@@ -401,6 +401,168 @@ class ExamPaperService {
     }
 
     /**
+     * Why a paper cannot be retaken by the whole class, or '' when it can.
+     *
+     * Only an official exam that has been sat can be retaken, and only once at a time: a paper that has already been replaced
+     * by a retake is finished with. A practice test, a paper still in draft, and a paper not yet live have nothing to retake.
+     */
+    public function retake_refusal( array $paper ): string {
+        if ( ! $paper ) {
+            return 'paper_not_found';
+        }
+
+        if ( ! empty( $paper['is_practice'] ) ) {
+            return 'practice_papers_use_the_student_reset';
+        }
+
+        if ( absint( $paper['retaken_by_paper_id'] ?? 0 ) > 0 ) {
+            return 'already_retaken';
+        }
+
+        if ( ! in_array( (string) ( $paper['status'] ?? '' ), [ 'closed', 'completed' ], true ) ) {
+            return 'not_yet_sat';
+        }
+
+        return '';
+    }
+
+    /**
+     * The whole class retakes a paper: make a NEW paper from the old one, wait for management to publish it, keep everything.
+     *
+     * Nothing is deleted. The first sitting, every student's answers and every mark stay on the old paper exactly as they are,
+     * because the one-attempt-per-student-per-paper rule is what stops a second sitting on the same paper and deleting that
+     * attempt would destroy the first result. The retake is a separate paper:
+     *   - the same questions (the paper's question rows are copied, not re-drawn, so the retake is the same exam);
+     *   - the same subject, class, level, department, series, duration, theory settings and venue, copied from the old row;
+     *   - a new date and time, a new access code, status 'scheduled' (waiting to be published, not live);
+     *   - the old paper is marked as replaced, so the live session lists and "the paper for this subject" stop showing it.
+     * When a student sits the retake, the exam mark on their report is rewritten by the same path every graded paper uses,
+     * which is keyed by student, subject, term and component, so the report simply carries the latest sitting.
+     * All or nothing: if any step fails the new paper and what was copied for it are removed and the old paper is untouched.
+     *
+     * @return array{success:bool,paper_id?:int,error?:string,copied?:int}
+     */
+    public function retake_paper( int $school_id, int $paper_id, string $scheduled_at_gmt, int $duration_seconds = 0, string $closes_at_gmt = '', int $actor_staff_id = 0 ): array {
+        global $wpdb;
+
+        $papers = Schema::table( 'exam_papers' );
+        $pq     = Schema::table( 'paper_questions' );
+        $inv    = Schema::table( 'paper_invigilators' );
+
+        $old = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$papers} WHERE id = %d AND school_id = %d", $paper_id, $school_id ), ARRAY_A );
+
+        $why = $this->retake_refusal( is_array( $old ) ? $old : [] );
+        if ( $why !== '' ) {
+            return [ 'success' => false, 'error' => $why ];
+        }
+
+        $start = strtotime( $scheduled_at_gmt . ' UTC' );
+        if ( ! $start || $start <= 0 ) {
+            return [ 'success' => false, 'error' => 'invalid_date' ];
+        }
+
+        $duration = $duration_seconds > 0 ? $duration_seconds : absint( $old['duration_seconds'] );
+        if ( $duration <= 0 ) {
+            return [ 'success' => false, 'error' => 'no_duration' ];
+        }
+
+        $clash = $this->find_clash( $school_id, absint( $old['class_id'] ?? 0 ), $scheduled_at_gmt, $duration, $paper_id );
+        if ( $clash ) {
+            return [ 'success' => false, 'error' => 'clash', 'clash' => $clash ];
+        }
+
+        $code = ( (string) ( $old['delivery_mode'] ?? 'cbt' ) === 'written' || empty( $old['requires_access_code'] ) ) ? '' : $this->generate_access_code();
+
+        // One row copied from the old one, so a column added to papers later is carried over without anyone remembering to.
+        $columns = array_values( array_diff(
+            array_map( static fn( $c ) => (string) $c, (array) $wpdb->get_col( "SHOW COLUMNS FROM {$papers}" ) ),
+            [ 'id', 'scheduled_at', 'closes_at', 'duration_seconds', 'access_code', 'status', 'retake_of_paper_id', 'retaken_by_paper_id', 'legacy_exam_id', 'created_at', 'updated_at' ]
+        ) );
+        $list = '`' . implode( '`,`', $columns ) . '`';
+
+        $wpdb->query( 'START TRANSACTION' );
+
+        $closes_sql = $closes_at_gmt !== '' ? $wpdb->prepare( '%s', $closes_at_gmt ) : 'NULL';
+
+        $ok = $wpdb->query( $wpdb->prepare(
+            "INSERT INTO {$papers} ({$list}, scheduled_at, closes_at, duration_seconds, access_code, status, retake_of_paper_id, retaken_by_paper_id, created_at, updated_at)
+             SELECT {$list}, %s, {$closes_sql}, %d, %s, 'scheduled', id, 0, %s, %s FROM {$papers} WHERE id = %d AND school_id = %d",
+            $scheduled_at_gmt,
+            $duration,
+            $code,
+            current_time( 'mysql', true ),
+            current_time( 'mysql', true ),
+            $paper_id,
+            $school_id
+        ) );
+
+        $new_id = absint( $wpdb->insert_id );
+
+        $undo = function () use ( $wpdb, $papers, $pq, $inv, &$new_id, $paper_id, $school_id ): void {
+            $wpdb->query( 'ROLLBACK' );
+
+            // A table that cannot roll back (not InnoDB) keeps what was written, so remove it by hand. Only rows that belong
+            // to the NEW paper are touched, and the old paper's own marker is put back if it was set.
+            if ( $new_id > 0 ) {
+                $wpdb->delete( $inv, [ 'paper_id' => $new_id, 'school_id' => $school_id ], [ '%d', '%d' ] );
+                $wpdb->delete( $pq, [ 'paper_id' => $new_id, 'school_id' => $school_id ], [ '%d', '%d' ] );
+                $wpdb->delete( $papers, [ 'id' => $new_id, 'school_id' => $school_id ], [ '%d', '%d' ] );
+                $wpdb->update( $papers, [ 'retaken_by_paper_id' => 0 ], [ 'id' => $paper_id, 'school_id' => $school_id, 'retaken_by_paper_id' => $new_id ], [ '%d' ], [ '%d', '%d', '%d' ] );
+            }
+        };
+
+        if ( $ok === false || $new_id <= 0 ) {
+            $undo();
+            return [ 'success' => false, 'error' => 'could_not_create_retake' ];
+        }
+
+        $copied = $wpdb->query( $wpdb->prepare(
+            "INSERT INTO {$pq} (school_id, paper_id, question_id, sort_order, marks)
+             SELECT school_id, %d, question_id, sort_order, marks FROM {$pq} WHERE paper_id = %d AND school_id = %d",
+            $new_id,
+            $paper_id,
+            $school_id
+        ) );
+
+        $had = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$pq} WHERE paper_id = %d AND school_id = %d", $paper_id, $school_id ) );
+
+        // A CBT paper with no questions copied is not a retake of anything. A written paper has none to copy.
+        if ( $copied === false || ( (int) $copied !== $had ) ) {
+            $undo();
+            return [ 'success' => false, 'error' => 'could_not_copy_questions' ];
+        }
+
+        // The same invigilator carries over; management can change it, and publishing still insists on one.
+        $wpdb->query( $wpdb->prepare(
+            "INSERT INTO {$inv} (school_id, paper_id, staff_id, assigned_mode, created_at)
+             SELECT school_id, %d, staff_id, assigned_mode, %s FROM {$inv} WHERE paper_id = %d AND school_id = %d",
+            $new_id,
+            current_time( 'mysql', true ),
+            $paper_id,
+            $school_id
+        ) );
+
+        // Only now is the old paper marked as replaced: nothing about it is read or removed, one marker is set.
+        $marked = $wpdb->update( $papers, [ 'retaken_by_paper_id' => $new_id ], [ 'id' => $paper_id, 'school_id' => $school_id ], [ '%d' ], [ '%d', '%d' ] );
+
+        if ( $marked === false ) {
+            $undo();
+            return [ 'success' => false, 'error' => 'could_not_mark_replaced' ];
+        }
+
+        $wpdb->query( 'COMMIT' );
+
+        EventDispatcher::action( 'educbt_paper_retake_created', [
+            'school_id'    => $school_id,
+            'old_paper_id' => $paper_id,
+            'paper_id'     => $new_id,
+            'staff_id'     => $actor_staff_id,
+        ] );
+
+        return [ 'success' => true, 'paper_id' => $new_id, 'copied' => $had ];
+    }
+
+    /**
      * Six characters, no vowels and no visually ambiguous glyphs, because an
      * invigilator reads this aloud to a hall and a student types it under pressure.
      * Excluding vowels also avoids accidentally generating a real word.

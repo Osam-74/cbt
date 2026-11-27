@@ -458,6 +458,8 @@ class Schema {
             theory_on_paper tinyint(1) NOT NULL DEFAULT 0,
             theory_answer_count int(11) NOT NULL DEFAULT 0,
             delivery_mode varchar(10) NOT NULL DEFAULT 'cbt',
+            retake_of_paper_id bigint(20) unsigned NOT NULL DEFAULT 0,
+            retaken_by_paper_id bigint(20) unsigned NOT NULL DEFAULT 0,
             objective_per_student int(11) NOT NULL DEFAULT 0,
             status varchar(20) NOT NULL DEFAULT 'draft',
             legacy_exam_id bigint(20) unsigned DEFAULT NULL,
