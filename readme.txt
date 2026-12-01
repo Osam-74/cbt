@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.40.1
+Stable tag: 3.40.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,15 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.40.2 =
+- A published paper now goes offline at the closing time set for it, and not before. Before, a paper that was opened for a window (for example opens Monday 9:00, closes Wednesday 9:00) was taken offline as soon as the length of ONE sitting had passed after its opening time, whatever closing time had been set. Now "Closes at" is the moment the paper goes offline. A paper with no closing time set still goes offline when its first sitting is over, exactly as before.
+- A student who has already started is no longer cut off when the paper's first sitting length ends. Each student keeps their own full time (counted from when they started, plus any extra time given), even if that runs past the closing time. The closing time only stops new students starting.
+- "Recompose" on a paper that is already live no longer takes it offline. It used to put a published paper back to "scheduled", so students lost it in the middle of the exam. A live paper now stays live.
+- The two places that end a student's sitting (the page-load check and the background check) now follow one rule, so they can no longer disagree.
+- On the timetable, the "Closes at" box now says what it does: the last moment a student can start, with each student still getting their full time.
+- Record Scores: for a paper whose theory is marked on paper, the Theory column now has a box for each student who sat, like the other score columns. It cannot go above the paper's theory total. A student whose theory was marked question by question on the marking sheet shows their total instead, so that work is never overwritten. The principal, vice principal and exam officer can type theory totals here too, and are no longer sent to a marking page that has no boxes.
+- No database change. Nothing is lost or rewritten.
 
 = 3.40.1 =
 - A principal, vice principal or exam officer who has been given a subject can now submit it for approval like its teacher. Submitting does not approve anything: approval is still a separate step. Their own questions in that subject start pending instead of approving themselves. A subject that is not theirs behaves exactly as before (they can prepare it, and its teacher submits it), and a teacher gains no new permission.

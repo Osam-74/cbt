@@ -285,6 +285,7 @@ $educbt_body = static function () use ( $series, $series_id, $grouped, $flash, $
                                 <div>
                                     <label for="retake-close-<?php echo esc_attr( (string) $paper_id ); ?>">Closes at (optional)</label>
                                     <input type="datetime-local" id="retake-close-<?php echo esc_attr( (string) $paper_id ); ?>" name="closes_at">
+                                    <small class="educbt-muted">The last moment a student can START. Each student still gets the full Duration once they begin.</small>
                                 </div>
                                 <button type="submit" class="educbt-btn educbt-btn--primary">Set retake</button>
                                 <small class="educbt-muted" style="flex-basis:100%">The whole class sits this paper again. It is added here waiting to be published, and students cannot see it until you publish it. Nothing from the first sitting is removed.</small>
@@ -315,7 +316,7 @@ $educbt_body = static function () use ( $series, $series_id, $grouped, $flash, $
                                     <label for="closes-<?php echo esc_attr( (string) $paper_id ); ?>">Closes at (optional)</label>
                                     <input type="datetime-local" id="closes-<?php echo esc_attr( (string) $paper_id ); ?>" name="closes_at"
                                            value="<?php echo esc_attr( (string) ( $p['closes_at_local'] ?? '' ) ); ?>">
-                                    <small class="educbt-muted">When the exam window closes. Blank = no hard cutoff.</small>
+                                    <small class="educbt-muted">The last moment a student can START. Each student still gets the full Duration from when they begin, even past this time. Blank = the paper closes when the first Duration is over.</small>
                                 </div>
                                 <div>
                                     <label for="invig-<?php echo esc_attr( (string) $paper_id ); ?>">Invigilator</label>

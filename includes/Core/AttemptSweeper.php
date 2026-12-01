@@ -74,53 +74,11 @@ class AttemptSweeper {
      * its own clock rather than waiting for a client that will never come back.
      */
     private function sweep_v2(): int {
-        global $wpdb;
-
-        $attempts = Schema::table( 'attempts' );
-        $papers   = Schema::table( 'exam_papers' );
-        $now      = current_time( 'mysql', true );
-
-        // Close any in-progress attempt whose exam has ended. The window is the
-        // EARLIER of the official exam window (scheduled_at + duration_seconds)
-        // and the student's personal timer (started_at + duration_seconds +
-        // extension_seconds). This ensures a student who started late is still
-        // closed when the exam officially ends.
-        $rows = (array) $wpdb->get_results(
-            $wpdb->prepare(
-                "SELECT a.id, a.school_id FROM {$attempts} a
-                 INNER JOIN {$papers} p ON p.id = a.paper_id
-                 WHERE a.status = 'in_progress'
-                   AND (
-                       (p.is_practice = 0
-                           AND DATE_ADD(p.scheduled_at, INTERVAL p.duration_seconds SECOND) <= %s)
-                       OR
-                       (a.started_at IS NOT NULL
-                           AND DATE_ADD(a.started_at,
-                               INTERVAL (p.duration_seconds + a.extension_seconds) SECOND) <= %s)
-                       OR
-                       (p.duration_seconds = 0 AND p.status = 'closed')
-                   )
-                 LIMIT 200",
-                $now,
-                $now
-            ),
-            ARRAY_A
-        );
-
-        if ( empty( $rows ) ) {
-            return 0;
-        }
-
-        $service = new \EduCBTPro\Services\AttemptService();
-        $closed  = 0;
-
-        foreach ( $rows as $row ) {
-            if ( $service->close( absint( $row['school_id'] ), absint( $row['id'] ), \EduCBTPro\Services\AttemptService::REASON_TIMEOUT ) ) {
-                $closed++;
-            }
-        }
-
-        return $closed;
+        // The rule for when an attempt's time is up lives in ONE place, ExamPaperService::close_expired_attempts(), which the
+        // page-load safety net also uses. This sweeper used to carry its own copy of that rule, and the two copies disagreed:
+        // one cut every student off when the paper's first sitting ended, whatever closing time the office had set, so a paper
+        // meant to stay open for a day or two (students taking turns on one computer) was shut early. One rule, one place.
+        return ( new \EduCBTPro\Services\ExamPaperService() )->close_expired_attempts();
     }
 
     private function sweep_v1(): int {

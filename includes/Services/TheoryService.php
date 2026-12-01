@@ -476,9 +476,112 @@ class TheoryService {
             }
 
             $out[ $sid ]['answer_id'] = $out[ $sid ]['units'] === 1 ? absint( $r['answer_id'] ) : 0;
+
+            // Every markable row of this student, in a fixed order, so one typed total can be laid across them.
+            $out[ $sid ]['rows'][] = [ 'answer_id' => absint( $r['answer_id'] ), 'max' => (float) $r['max_marks'], 'marked' => $r['is_correct'] !== null, 'awarded' => (float) $r['marks_awarded'] ];
+        }
+
+        // A single typed total is allowed only while NO individual question has been marked for this student. Once the teacher
+        // has marked any question on the marking sheet, that per-question work is the record and a typed total must never
+        // overwrite it, so the cell goes read-only and sends them to the marking sheet.
+        foreach ( $out as $sid => $t ) {
+            // Open for a typed total when nothing is marked yet, or when every mark came from a typed total. A student who has
+            // had ANY question marked on the marking sheet is on the list kept by note_marked_by_question() and is never
+            // overwritten from here, however the numbers happen to add up.
+            $by_question = in_array( $sid, $this->marked_by_question( $paper_id ), true );
+            $out[ $sid ]['total_entry'] = ! $by_question && (int) $t['units'] > 0 && (float) $t['max'] > 0;
         }
 
         return $out;
+    }
+
+    /**
+     * Students on this paper who have had a question marked on the marking sheet (question by question), as opposed to being
+     * given one typed total on Record Scores. Kept per paper in a WordPress option: no database change, and the marks
+     * themselves are never touched by it.
+     *
+     * @return array<int,int> student ids
+     */
+    public function marked_by_question( int $paper_id ): array {
+        return array_map( 'absint', (array) get_option( 'educbt_theory_by_question_' . $paper_id, [] ) );
+    }
+
+    /**
+     * Remember that these students were marked on the marking sheet, so a typed total can never overwrite that work.
+     *
+     * @param array<int,int> $answer_ids Answer rows that were just marked on the marking sheet.
+     */
+    public function note_marked_by_question( int $school_id, array $answer_ids ): void {
+        global $wpdb;
+
+        $answer_ids = array_values( array_filter( array_map( 'absint', $answer_ids ) ) );
+        if ( ! $answer_ids ) {
+            return;
+        }
+
+        $rows = (array) $wpdb->get_results(
+            'SELECT DISTINCT at.paper_id, at.student_id FROM ' . Schema::table( 'attempt_answers' ) . ' a
+             INNER JOIN ' . Schema::table( 'attempts' ) . ' at ON at.id = a.attempt_id
+             WHERE a.school_id = ' . (int) $school_id . ' AND a.id IN (' . implode( ',', $answer_ids ) . ')',
+            ARRAY_A
+        );
+
+        $by_paper = [];
+        foreach ( $rows as $r ) {
+            $by_paper[ absint( $r['paper_id'] ) ][] = absint( $r['student_id'] );
+        }
+
+        foreach ( $by_paper as $paper_id => $students ) {
+            $known = $this->marked_by_question( $paper_id );
+            $now   = array_values( array_unique( array_merge( $known, $students ) ) );
+            if ( count( $now ) !== count( $known ) ) {
+                update_option( 'educbt_theory_by_question_' . $paper_id, $now, false );
+            }
+        }
+    }
+
+    /**
+     * Record ONE total for a student's whole on-paper theory, typed on the Record Scores sheet.
+     *
+     * Marks are stored one per question (that is what the marking sheet and the exam total read), so a single total is laid
+     * across the student's rows in order, each row filled up to its own maximum before the next, and the rest given 0. The
+     * rows then add up to exactly the typed total and the Exam column follows the same path as any other theory mark.
+     *
+     * It refuses, and changes nothing, when the total is above the paper's theory maximum, or when any question of this student
+     * has already been marked individually: that work is the record and is never overwritten by a typed total.
+     *
+     * @param mixed $value
+     * @return array{marked:int,skipped:int,errors:array<int,string>}
+     */
+    public function record_total( int $school_id, int $paper_id, int $student_id, $value, int $marker_id ): array {
+        if ( $value === '' || $value === null ) {
+            return [ 'marked' => 0, 'skipped' => 1, 'errors' => [] ];
+        }
+
+        $totals = $this->theory_totals_by_student( $school_id, $paper_id );
+        $t      = $totals[ $student_id ] ?? null;
+
+        if ( ! $t || empty( $t['total_entry'] ) ) {
+            return [ 'marked' => 0, 'skipped' => 1, 'errors' => [] ];
+        }
+
+        $total = (float) $value;
+        $max   = (float) $t['max'];
+
+        if ( $total < 0 || $total > $max ) {
+            return [ 'marked' => 0, 'skipped' => 1, 'errors' => [ sprintf( 'Theory: %s is outside 0 to %s', $total, $max ) ] ];
+        }
+
+        $marks     = [];
+        $remaining = $total;
+
+        foreach ( (array) $t['rows'] as $row ) {
+            $give                             = min( $remaining, (float) $row['max'] );
+            $marks[ (int) $row['answer_id'] ] = $give;
+            $remaining                       -= $give;
+        }
+
+        return $this->record_marks( $school_id, $marks, 0.0, $marker_id );
     }
 
     /**

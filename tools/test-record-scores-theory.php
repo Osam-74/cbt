@@ -116,8 +116,8 @@ $render = static function () use ( $S, $CLASS, $SUBJ ): array {
 $ok( 'Record Scores renders with no PHP warning', ! $warn, implode( ' | ', $warn ) );
 $ok( 'it shows a Theory column marked "on paper"', strpos( $html, 'Theory' ) !== false && strpos( $html, '· on paper' ) !== false );
 $ok( 'the student with one theory unit has a theory box out of 10', strpos( $html, 'name="theory[' . $ONE . ']"' ) !== false && strpos( $html, 'Theory mark out of 10' ) !== false );
-$ok( 'the student with parts has no box, but an Enter marks link to the marking sheet for this paper', strpos( $html, 'name="theory[' . $PARTS . ']"' ) === false && strpos( $html, '/portal/exams/marking/' . $PAPER ) !== false );
-$ok( 'an unmarked student with parts reads "Not marked", not 0', strpos( $html, 'Not marked' ) !== false );
+$ok( 'the student with parts also gets ONE total box, out of the whole theory maximum (10)', preg_match( '/name="theory\[' . $PARTS . '\]"[^>]*max="10(\.0)?"/s', $html ) === 1 || preg_match( '/max="10(\.0)?"[^>]*name="theory\[' . $PARTS . '\]"/s', $html ) === 1 );
+$ok( 'an unmarked student with parts is offered a box, not a "Not marked" dead end', strpos( $html, 'Not marked' ) === false );
 $ok( 'a student who did not sit reads "Not sat"', substr_count( $html, 'Not sat' ) >= 1 );
 $row_text = static function ( string $html, string $first ) use ( $tag ): string {
     return preg_match( '#<tr>(?:(?!</tr>).)*?' . preg_quote( $tag, '#' ) . ', ' . preg_quote( $first, '#' ) . '(?:(?!</tr>).)*</tr>#s', $html, $m ) ? trim( preg_replace( '/\s+/', ' ', strip_tags( $m[0] ) ) ) : '';
@@ -130,14 +130,15 @@ $ok( 'the page explains theory is already inside the Exam column', strpos( $html
 // The same calls save_scores makes for the theory boxes: only this paper's single-unit rows are allowed.
 $save_theory = static function ( array $posted ) use ( $theory, $S, $CLASS, $SUBJ ): array {
     $paper = $theory->on_paper_paper_for( $S, $CLASS, $SUBJ );
-    $allowed = [];
-    foreach ( $theory->theory_totals_by_student( $S, (int) $paper['id'] ) as $t ) { if ( (int) $t['answer_id'] > 0 ) { $allowed[ (int) $t['student_id'] ] = (int) $t['answer_id']; } }
-    $m = [];
-    foreach ( $posted as $sid => $v ) { $aid = $allowed[ (int) $sid ] ?? 0; if ( $aid > 0 ) { $m[ $aid ] = $v; } }
-    return $m ? $theory->record_marks( $S, $m, 0.0, 1 ) : [ 'marked' => 0, 'skipped' => 0, 'errors' => [] ];
+    $out = [ 'marked' => 0, 'skipped' => 0, 'errors' => [] ];
+    foreach ( $posted as $sid => $v ) {
+        $r = $theory->record_total( $S, (int) $paper['id'], (int) $sid, $v, 1 );
+        $out['marked'] += $r['marked']; $out['skipped'] += $r['skipped']; $out['errors'] = array_merge( $out['errors'], $r['errors'] );
+    }
+    return $out;
 };
 $src_actions = (string) file_get_contents( WP_PLUGIN_DIR . '/educbt-pro/includes/Frontend/PortalActions.php' );
-$ok( 'save_scores really contains this theory path (the test mirrors it)', strpos( $src_actions, "\$theory_in = (array) ( \$_POST['theory'] ?? [] );" ) !== false && strpos( $src_actions, '$theory_svc->record_marks( $school_id, $theory_marks' ) !== false );
+$ok( 'save_scores really contains this theory path (the test mirrors it)', strpos( $src_actions, "\$theory_in = (array) ( \$_POST['theory'] ?? [] );" ) !== false && strpos( $src_actions, '$theory_svc->record_total( $school_id' ) !== false );
 
 $exam = static fn ( int $stu ) => $wpdb->get_row( "SELECT score, max_score, source FROM {$P}assessment_scores WHERE student_id = $stu AND subject_id = $SUBJ AND term_id = $TERM AND component_id = $EXAM", ARRAY_A );
 $att  = static fn ( int $a ) => $wpdb->get_row( "SELECT raw_score, max_score, percentage FROM {$P}attempts WHERE id = $a", ARRAY_A );
@@ -149,11 +150,28 @@ $ok( '...and writes nothing', ( $theory->theory_totals_by_student( $S, $PAPER )[
 $r = $save_theory( [ $ONE => '' ] );
 $ok( 'an empty theory box leaves the student unmarked (not 0)', $r['marked'] === 0 && ( $theory->theory_totals_by_student( $S, $PAPER )[ $ONE ]['marked'] ?? -1 ) === 0 );
 
-$r = $save_theory( [ $ONE => '7', $PARTS => '9', $ABSENT => '5' ] );
-$ok( 'only the single-unit student is written; a student with parts or who did not sit is ignored', $r['marked'] === 1, json_encode( $r ) );
+$r = $save_theory( [ $ONE => '7', $ABSENT => '5' ] );
+$ok( 'the student who sat is written; a student who did not sit is ignored', $r['marked'] === 1 && ! isset( $theory->theory_totals_by_student( $S, $PAPER )[ $ABSENT ] ), json_encode( $r ) );
 $t = $theory->theory_totals_by_student( $S, $PAPER );
 $ok( 'the theory total now reads 7 / 10', (float) $t[ $ONE ]['awarded'] === 7.0 && $t[ $ONE ]['marked'] === 1 );
-$ok( 'the student with parts is still unmarked (a typed total cannot invent part marks)', $t[ $PARTS ]['marked'] === 0 );
+$ok( 'the single-unit student can still be corrected from this sheet', ! empty( $t[ $ONE ]['total_entry'] ) );
+
+// A student whose theory has parts: ONE typed total of 9 out of 10 is laid across the parts (6 + 4), filling each to its own
+// maximum, so the parts add up to exactly the typed total.
+$r = $save_theory( [ $PARTS => '9' ] );
+$t = $theory->theory_totals_by_student( $S, $PAPER );
+$ok( 'a typed total of 9 for a student with parts is accepted', $r['marked'] === 2 && empty( $r['errors'] ), json_encode( $r ) );
+$ok( '...the parts add up to exactly 9 out of 10', (float) $t[ $PARTS ]['awarded'] === 9.0 && (float) $t[ $PARTS ]['max'] === 10.0 && $t[ $PARTS ]['marked'] === 2, json_encode( $t[ $PARTS ] ) );
+$parts_rows = array_map( static fn( $x ) => (float) $x['awarded'], $t[ $PARTS ]['rows'] );
+sort( $parts_rows );
+$ok( '...laid as 6 on the first part and 3 on the second (each part capped at its own maximum)', $parts_rows === [ 3.0, 6.0 ], json_encode( $parts_rows ) );
+$ok( 'a typed total can be corrected from the same sheet (it was not a marking-sheet mark)', ! empty( $t[ $PARTS ]['total_entry'] ) );
+$r = $save_theory( [ $PARTS => '4' ] ); $t = $theory->theory_totals_by_student( $S, $PAPER );
+$ok( 'correcting 9 to 4 rewrites the parts to add up to 4 (no leftover from the first total)', (float) $t[ $PARTS ]['awarded'] === 4.0, json_encode( $t[ $PARTS ] ) );
+$r = $save_theory( [ $PARTS => '11' ] ); $t = $theory->theory_totals_by_student( $S, $PAPER );
+$ok( 'a total above the theory maximum (10) is refused and the earlier 4 stays', $r['marked'] === 0 && count( $r['errors'] ) === 1 && (float) $t[ $PARTS ]['awarded'] === 4.0, json_encode( $r ) );
+// put the student back to untouched so the marking-sheet scenario below starts clean
+$wpdb->query( "UPDATE {$P}attempt_answers SET marks_awarded = 0, is_correct = NULL WHERE attempt_id = $A2 AND question_id IN ( $tA, $tB )" );
 $a = $att( $A1 );
 $ok( 'the attempt total includes it: 1 objective + 7 theory = 8 out of 2 + 10 = 12', (float) $a['raw_score'] === 8.0 && (float) $a['max_score'] === 12.0, json_encode( $a ) );
 $e = $exam( $ONE );
@@ -168,10 +186,14 @@ $save_theory( [ $ONE => '7' ] );
 // parts entered on the marking sheet show up in the column
 $row = static fn ( int $a, int $q ) => (int) $wpdb->get_var( "SELECT id FROM {$P}attempt_answers WHERE attempt_id = $a AND question_id = $q" );
 $theory->record_marks( $S, [ $row( $A2, $tA ) => '5' ], 0.0, 1 );
+$theory->note_marked_by_question( $S, [ $row( $A2, $tA ) ] );   // what the marking sheet does after saving
 $t = $theory->theory_totals_by_student( $S, $PAPER );
-$ok( 'one part marked on the marking sheet: 5 of 10, 1 of 2 parts', (float) $t[ $PARTS ]['awarded'] === 5.0 && $t[ $PARTS ]['marked'] === 1 && $t[ $PARTS ]['units'] === 2 );
+$ok( 'one part marked on the marking sheet: 5 of 10, 1 of 2 parts', (float) $t[ $PARTS ]['awarded'] === 5.0 && $t[ $PARTS ]['marked'] === 1 && $t[ $PARTS ]['units'] === 2, json_encode( $t[ $PARTS ] ) );
+$ok( 'once a part is marked on the marking sheet, a typed total can no longer overwrite it', empty( $t[ $PARTS ]['total_entry'] ) );
+$r = $save_theory( [ $PARTS => '9' ] ); $t = $theory->theory_totals_by_student( $S, $PAPER );
+$ok( '...an attempt to type one is refused and the 5 stays', $r['marked'] === 0 && (float) $t[ $PARTS ]['awarded'] === 5.0, json_encode( $r ) );
 [ $html ] = $render();
-$ok( 'the page shows it as 5.0 /10 with "1 of 2 parts"', strpos( $html, '1 of 2 parts' ) !== false );
+$ok( 'the page shows it as 5.0 /10 with "1 of 2 marked", read-only, and no box to overwrite it', strpos( $html, '1 of 2 marked' ) !== false && strpos( $html, 'name="theory[' . $PARTS . ']"' ) === false );
 $ok( 'the single-unit box now holds 7', preg_match( '/name="theory\[' . $ONE . '\]"\s+value="7"/', $html ) === 1 );
 
 // the Total column is the sum of the component cells only: theory is inside Exam, so it must not be added again

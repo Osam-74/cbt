@@ -137,7 +137,11 @@ if ( $class_id > 0 && $subject_id > 0 && $term_id > 0 ) {
 
 $educbt_title = 'Record Scores';
 
-$educbt_body = static function () use ( $flash, $pairs, $students, $components, $class_id, $subject_id, $session_id, $term_id, $term, $session, $entry_locked, $lock_status, $exam_delivery, $exam_state , $theory_paper, $theory_totals, $school_id): void {
+// The marking sheet is the subject teacher's. School management records totals on this sheet, so for them a link to a marking
+// page that has no boxes would be a dead end and is not offered.
+$can_open_marking_sheet = ! $educbt['scope']->is_school_wide();
+
+$educbt_body = static function () use ( $flash, $pairs, $students, $components, $class_id, $subject_id, $session_id, $term_id, $term, $session, $entry_locked, $lock_status, $exam_delivery, $exam_state , $theory_paper, $theory_totals, $school_id, $can_open_marking_sheet ): void {
     require EDUCBT_PRO_PATH . 'templates/portal/partials/flash.php';
 
     if ( $term_id === 0 ) {
@@ -312,24 +316,22 @@ $educbt_body = static function () use ( $flash, $pairs, $students, $components, 
                             <td style="text-align:center;white-space:nowrap">
                                 <?php if ( ! $t ) : ?>
                                     <span class="educbt-muted" style="font-size:.78rem">Not sat</span>
-                                <?php elseif ( (int) $t['answer_id'] > 0 ) : /* one markable unit: a single total is unambiguous */ ?>
+                                <?php elseif ( ! empty( $t['total_entry'] ) ) : /* nothing marked question by question yet: one total, typed here like any other score */ ?>
                                     <input type="number" step="0.5" min="0" max="<?php echo esc_attr( (string) (float) $t['max'] ); ?>"
                                            name="theory[<?php echo esc_attr( (string) $sid ); ?>]"
                                            value="<?php echo (int) $t['marked'] === 0 ? '' : esc_attr( (string) (float) $t['awarded'] ); ?>"
                                            style="width:64px;padding:6px;text-align:center" placeholder="—"
                                            aria-label="Theory mark out of <?php echo esc_attr( (string) (float) $t['max'] ); ?>">
                                     <span class="educbt-muted" style="font-size:.78em">/<?php echo esc_html( (string) (float) $t['max'] ); ?></span>
-                                <?php else : /* several parts: the marks belong to the parts, so they are entered on the marking sheet */ ?>
-                                    <?php if ( (int) $t['marked'] === 0 ) : ?>
-                                        <span class="educbt-muted" style="font-size:.78rem">Not marked</span>
-                                    <?php else : ?>
-                                        <strong><?php echo esc_html( number_format( (float) $t['awarded'], 1 ) ); ?></strong>
-                                        <span class="educbt-muted" style="font-size:.78em">/<?php echo esc_html( (string) (float) $t['max'] ); ?></span>
-                                        <?php if ( (int) $t['marked'] < (int) $t['units'] ) : ?>
-                                            <br><span class="educbt-muted" style="font-size:.72rem"><?php echo esc_html( (string) (int) $t['marked'] . ' of ' . (int) $t['units'] . ' parts' ); ?></span>
-                                        <?php endif; ?>
+                                <?php else : /* some questions were marked one by one on the marking sheet: that is the record, so show it and never overwrite it */ ?>
+                                    <strong><?php echo esc_html( number_format( (float) $t['awarded'], 1 ) ); ?></strong>
+                                    <span class="educbt-muted" style="font-size:.78em">/<?php echo esc_html( (string) (float) $t['max'] ); ?></span>
+                                    <?php if ( (int) $t['marked'] < (int) $t['units'] ) : ?>
+                                        <br><span class="educbt-muted" style="font-size:.72rem"><?php echo esc_html( (string) (int) $t['marked'] . ' of ' . (int) $t['units'] . ' marked' ); ?></span>
                                     <?php endif; ?>
-                                    <br><a style="font-size:.78rem" href="<?php echo esc_url( home_url( '/portal/exams/marking/' . (int) $theory_paper['id'] ) ); ?>">Enter marks</a>
+                                    <?php if ( $can_open_marking_sheet ) : ?>
+                                        <br><a style="font-size:.78rem" href="<?php echo esc_url( home_url( '/portal/exams/marking/' . (int) $theory_paper['id'] ) ); ?>">Enter marks</a>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                             </td>
                         <?php endif; ?>

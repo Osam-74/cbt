@@ -836,7 +836,11 @@ class ExamPaperService {
         // Also persist objective_per_student so build_question_order() doesn't
         // fall back to the (wrong) question_count - theory_count formula on
         // existing papers that were created before this column existed.
-        $update_data = [ 'total_marks' => $marks, 'question_count' => $actual_question_count, 'status' => 'scheduled' ];
+        // Refreshing the questions of a paper that is ALREADY LIVE must not take it offline. compose() is what "Recompose" and the
+        // paper builder both call, and it used to write 'scheduled' unconditionally, which for a published paper is an unpublish:
+        // students lost the paper in the middle of the exam. A live paper stays live; only the closing time (or the office) ends it.
+        $keep_status = (string) ( $paper['status'] ?? '' ) === 'published' ? 'published' : 'scheduled';
+        $update_data = [ 'total_marks' => $marks, 'question_count' => $actual_question_count, 'status' => $keep_status ];
         $update_fmt  = [ '%f', '%d', '%s' ];
 
         // Theory answered on paper. Decided from the sets the theory questions belong to, and only when EVERY attached
@@ -1331,12 +1335,15 @@ class ExamPaperService {
             )
         );
 
-        // Close exams whose scheduled window has passed.
+        // Close exams whose window has passed. The window ends at the "closes at" time the office set, when there is one: that
+        // is the last moment anyone may BEGIN, and it is how a school shares a few computers over a day or two, each student
+        // having their own timer. When no closing time was set it ends when the first sitting's time is up, as it always did.
+        // Someone already writing is never cut off by this: their own timer is handled in close_expired_attempts().
         $wpdb->query(
             $wpdb->prepare(
                 "UPDATE {$papers} SET status = 'closed'
                  WHERE status = 'published' AND is_practice = 0
-                   AND DATE_ADD(scheduled_at, INTERVAL duration_seconds SECOND) <= %s",
+                   AND COALESCE(closes_at, DATE_ADD(scheduled_at, INTERVAL duration_seconds SECOND)) <= %s",
                 $now
             )
         );
@@ -1372,32 +1379,29 @@ class ExamPaperService {
         $papers   = Schema::table( 'exam_papers' );
         $now      = current_time( 'mysql', true );
 
-        // Find in-progress attempts where BOTH the exam window and the personal
-        // timer have expired. We use LEAST() to get the earlier of the two end
-        // times, then check if that is in the past.
+        // Find in-progress attempts whose time is up.
         //
-        // For practice/CA tests (is_practice = 1), the student's personal timer
-        // (started_at + duration_seconds) is the relevant window — the test stays
-        // open as long as it is published, but each student only has duration_seconds
-        // to complete it.
+        // A student's time is THEIR OWN timer: from when they began, for the paper's duration, plus any extra time they were
+        // granted. That is what ends a sitting. The paper's window (its closing time) only decides who may BEGIN, so a student
+        // who started before it closed always gets to finish their own time, even if that runs past closing time.
         //
-        // For scheduled exams (is_practice = 0), the official window
-        // (scheduled_at + duration_seconds) takes priority — the exam ends for
-        // everyone at the same time regardless of when each student started.
+        // The one case where the paper's window ends a sitting is a paper with NO closing time set: there the first sitting's
+        // time is the whole window, so everyone stops when it is up, exactly as every such paper always has.
         $rows = (array) $wpdb->get_results(
             $wpdb->prepare(
                 "SELECT a.id, a.school_id FROM {$attempts} a
                  INNER JOIN {$papers} p ON p.id = a.paper_id
                  WHERE a.status = 'in_progress'
                    AND (
-                       -- Scheduled exam: the official window has passed.
-                       (p.is_practice = 0
-                           AND DATE_ADD(p.scheduled_at, INTERVAL p.duration_seconds SECOND) <= %s)
-                       OR
-                       -- Any exam: the student's personal timer has expired.
+                       -- The student's own timer has run out.
                        (a.started_at IS NOT NULL
                            AND DATE_ADD(a.started_at,
                                INTERVAL (p.duration_seconds + a.extension_seconds) SECOND) <= %s)
+                       OR
+                       -- A scheduled exam with NO closing time: the first sitting's window is the whole window, so everyone
+                       -- stops when it is up. This is how every such paper has always behaved and it is left exactly so.
+                       (p.is_practice = 0 AND p.closes_at IS NULL
+                           AND DATE_ADD(p.scheduled_at, INTERVAL p.duration_seconds SECOND) <= %s)
                        OR
                        -- Fallback: no duration set and the paper is now closed.
                        (p.duration_seconds = 0 AND p.status = 'closed')
