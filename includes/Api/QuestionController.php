@@ -1122,17 +1122,23 @@ class QuestionController {
         $actor     = $scope->actor();
         $set_id    = absint( $request['set_id'] ?? 0 );
 
-        // Only teachers submit questions for review — not principals, exam
-        // officers, or other school-wide roles. They review, not submit.
+        $service = new QuestionSetService();
+
+        // Principals, vice principals and exam officers review questions, so they do not submit other people's. The one
+        // exception is a subject that has been assigned to them: there they are the subject teacher, and the questions must
+        // be submitted like anyone's. Being allowed to approve does not change that, since approval is still a separate step
+        // in the approvals queue. A set they prepared on a teacher's behalf is the teacher's to submit.
         if ( $scope->is_school_wide() ) {
-            return [
-                'success' => false,
-                'error'   => 'reviewers_cannot_submit',
-                'message'  => 'Principals and exam officers review questions — they do not submit them.',
-            ];
+            $own_set = $service->get_set( $school_id, $set_id );
+            if ( ! $own_set || ! $service->actor_teaches_set( $school_id, $own_set ) ) {
+                return [
+                    'success' => false,
+                    'error'   => 'reviewers_cannot_submit',
+                    'message' => 'You can submit only subjects assigned to you. This one belongs to its subject teacher, who will see it as a draft and submit it.',
+                ];
+            }
         }
 
-        $service = new QuestionSetService();
         $result  = $service->submit_set( $school_id, $set_id, (int) $actor['id'] );
 
         if ( empty( $result['success'] ) ) {

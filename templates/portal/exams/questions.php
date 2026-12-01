@@ -655,6 +655,11 @@ window.EduCBTQS = {
 
     const API = window.EduCBTQS;
     let currentSet = null;
+    // A reviewer reviews other people's questions. For a subject that was given to them they are its teacher: they submit it
+    // like a teacher and see the teacher's view, and it is approved afterwards in the approvals queue as a separate step.
+    function reviewsThisSet() {
+        return !!API.isReviewer && !(currentSet && currentSet.actor_teaches);
+    }
     let currentExamType = 'objective';
     let currentMethod = 'manual';
     let currentQuestions = [];
@@ -1436,7 +1441,7 @@ window.EduCBTQS = {
             published: { text: 'Published — attached to a live exam paper.', bg: '#e0e7ff', color: '#3730a3' },
         };
 
-        const messages = API.isReviewer ? reviewerMessages : teacherMessages;
+        const messages = reviewsThisSet() ? reviewerMessages : teacherMessages;
         const m = messages[status] || messages.submitted;
         banner.style.display = 'flex';
         banner.style.background = m.bg;
@@ -1451,11 +1456,11 @@ window.EduCBTQS = {
         let html = '<span>' + esc(m.text) + '</span>';
 
         // Withdraw button: visible when submitted or under_review
-        if ((status === 'submitted' || status === 'under_review') && !API.isReviewer) {
+        if ((status === 'submitted' || status === 'under_review') && !reviewsThisSet()) {
             html += '<button type="button" id="qs-withdraw-btn" class="educbt-btn" style="background:rgba(255,255,255,.7);color:inherit;border:1px solid currentColor;font-size:.85rem;padding:6px 14px;border-radius:6px;cursor:pointer;white-space:nowrap">Withdraw</button>';
         }
         // A reviewer decides here, without having to leave for the approvals page.
-        if (API.isReviewer && (status === 'submitted' || status === 'under_review')) {
+        if (reviewsThisSet() && (status === 'submitted' || status === 'under_review')) {
             html += '<span style="display:flex;gap:8px;white-space:nowrap">';
             html += '<button type="button" id="qs-approve-btn" class="educbt-btn" style="background:#16a34a;color:#fff;border:0;font-size:.85rem;padding:6px 14px;border-radius:6px;cursor:pointer">Approve set</button>';
             html += '<button type="button" id="qs-return-btn" class="educbt-btn" style="background:rgba(255,255,255,.8);color:#991b1b;border:1px solid #991b1b;font-size:.85rem;padding:6px 14px;border-radius:6px;cursor:pointer">Send back</button>';
@@ -3738,7 +3743,7 @@ window.EduCBTQS = {
         html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
         html += '<h3 style="margin:0;font-size:1rem">Questions in this set (' + currentQuestions.length + ')</h3>';
         html += '<div style="display:flex;gap:6px;align-items:center">';
-        if (API.isReviewer && currentSet && (currentSet.status === 'submitted' || currentSet.status === 'under_review' || currentSet.status === 'returned')) {
+        if (reviewsThisSet() && currentSet && (currentSet.status === 'submitted' || currentSet.status === 'under_review' || currentSet.status === 'returned')) {
             html += '<button type="button" class="educbt-btn" onclick="qsSelectAll(this)" style="font-size:.8rem">Select All</button>';
             html += '<button type="button" class="educbt-btn" onclick="qsApproveSelected(this)" style="font-size:.8rem;background:#16a34a;color:#fff">Approve Selected</button>';
             html += '<button type="button" class="educbt-btn" onclick="qsSendBack(this)" style="font-size:.8rem;color:#dc2626;border-color:#dc2626">Send Back</button>';
@@ -3752,9 +3757,9 @@ window.EduCBTQS = {
             const srcIcon = src === 'paste' ? '📋' : (src === 'import' ? '📥' : '✏');
             const reviewerNote = q.reviewer_comment || '';
 
-            var showReviewCheck = API.isReviewer && currentSet && (currentSet.status === 'submitted' || currentSet.status === 'under_review' || currentSet.status === 'returned');
+            var showReviewCheck = reviewsThisSet() && currentSet && (currentSet.status === 'submitted' || currentSet.status === 'under_review' || currentSet.status === 'returned');
             var approvalPill = '';
-            if (API.isReviewer && q.approval_status) {
+            if (reviewsThisSet() && q.approval_status) {
                 var ap = q.approval_status;
                 var apClass = ap === 'approved' ? 'educbt-pill--approved' : (ap === 'revision' ? 'educbt-pill--draft' : 'educbt-pill--submitted');
                 var apText = ap === 'approved' ? 'approved' : (ap === 'revision' ? 'sent back' : 'pending');
@@ -4257,8 +4262,8 @@ window.EduCBTQS = {
             return;
         }
 
-        // Principals and exam officers can review but not submit.
-        if (API.isReviewer && btn) {
+        // Principals and exam officers review other people's questions rather than submit them, except a subject given to them.
+        if (reviewsThisSet() && btn) {
             btn.style.display = 'none';
             return;
         }

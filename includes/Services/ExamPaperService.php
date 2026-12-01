@@ -915,6 +915,68 @@ class ExamPaperService {
     }
 
     /**
+     * Bring a paper's "theory answered on paper" flag in line with the theory sets it was built from.
+     *
+     * The flag is worked out when the paper is composed, from whether every theory question sits in a set the teacher marked
+     * "answered on paper". But the timetable builds papers before every teacher has finished, so a set is often ticked (or
+     * un-ticked) AFTER its paper was composed. The paper then kept the old answer: a paper whose theory is marked on paper
+     * showed only the Exam score on Record Scores with no Theory column, and the reverse hid the answer boxes from students
+     * who were meant to type. This re-reads it from the sets, so the paper always follows the teacher's choice.
+     *
+     * It never touches a paper somebody has already started or sat: the flag decides what those students were shown, so
+     * changing it afterwards would rewrite their exam. Returns true when the stored flag was changed.
+     */
+    public function refresh_theory_on_paper( int $school_id, int $paper_id ): bool {
+        global $wpdb;
+
+        $papers = Schema::table( 'exam_papers' );
+
+        $paper = $wpdb->get_row(
+            $wpdb->prepare( "SELECT id, theory_on_paper, delivery_mode FROM {$papers} WHERE id = %d AND school_id = %d", $paper_id, $school_id ),
+            ARRAY_A
+        );
+
+        if ( ! $paper || (string) ( $paper['delivery_mode'] ?? 'cbt' ) === 'written' ) {
+            return false;
+        }
+
+        $sat = (int) $wpdb->get_var(
+            $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::table( 'attempts' ) . ' WHERE paper_id = %d AND school_id = %d', $paper_id, $school_id )
+        );
+        if ( $sat > 0 ) {
+            return false;
+        }
+
+        // The theory questions actually attached to this paper, parent level (parts are read with their parent).
+        $attached = array_map(
+            'absint',
+            (array) $wpdb->get_col(
+                $wpdb->prepare(
+                    'SELECT DISTINCT q.id FROM ' . Schema::table( 'paper_questions' ) . ' pq
+                     INNER JOIN ' . $wpdb->prefix . "educbt_questions q ON q.id = pq.question_id
+                     WHERE pq.paper_id = %d AND pq.school_id = %d AND q.question_type = 'theory' AND ( q.parent_id IS NULL OR q.parent_id = 0 )",
+                    $paper_id,
+                    $school_id
+                )
+            )
+        );
+
+        // Nothing attached yet means nothing to decide from: leave whatever is stored.
+        if ( ! $attached ) {
+            return false;
+        }
+
+        $want = $this->theory_is_on_paper( $school_id, $attached ) ? 1 : 0;
+        if ( $want === (int) $paper['theory_on_paper'] ) {
+            return false;
+        }
+
+        $wpdb->update( $papers, [ 'theory_on_paper' => $want ], [ 'id' => $paper_id, 'school_id' => $school_id ], [ '%d' ], [ '%d', '%d' ] );
+
+        return true;
+    }
+
+    /**
      * Whether every one of these theory questions belongs to a set the teacher marked as answered on paper.
      *
      * An empty list is not "on paper": a paper with no theory has nothing to hide.
@@ -1168,6 +1230,9 @@ class ExamPaperService {
         }
 
         $wpdb->update( $papers, $update_fields, [ 'id' => $paper_id ], $update_format, [ '%d' ] );
+
+        // The teacher may have ticked or un-ticked "answered on paper" since this paper was composed.
+        $this->refresh_theory_on_paper( $school_id, $paper_id );
 
         EventDispatcher::action( 'educbt_paper_published', [
             'school_id' => $school_id,

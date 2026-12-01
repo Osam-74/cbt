@@ -269,6 +269,11 @@ class QuestionSetService {
             return [ 'success' => false, 'error' => 'not_assigned' ];
         }
 
+        // Someone who can approve normally has their own questions approved as they are typed. Not when the subject was given
+        // to them: they are then its teacher, so the questions start pending and must be submitted and approved like any
+        // teacher's. A subject that is not theirs (prepared on a teacher's behalf) behaves exactly as before.
+        $auto_approve = $can_approve && ! $this->actor_teaches_set( $school_id, $set );
+
         $exam_type  = $set['exam_type'];
         $questions   = $wpdb->prefix . 'educbt_questions';
         $options     = Schema::table( 'question_options' );
@@ -328,7 +333,7 @@ class QuestionSetService {
             'marks'            => $marks,
             'difficulty'       => sanitize_key( (string) ( $data['difficulty'] ?? 'medium' ) ),
             'status'           => 'active',
-            'approval_status'  => $can_approve ? 'approved' : 'pending',
+            'approval_status'  => $auto_approve ? 'approved' : 'pending',
             'created_by_staff' => $teacher_id > 0 ? $teacher_id : (int) ( $set['teacher_id'] ?? 0 ),
             'passage_id'       => $passage_id,
             'passage_position' => $passage_position,
@@ -492,7 +497,7 @@ class QuestionSetService {
                         'part_label'       => $label,
                         'marks'            => $sub_marks,
                         'status'           => 'active',
-                        'approval_status'  => $can_approve ? 'approved' : 'pending',
+                        'approval_status'  => $auto_approve ? 'approved' : 'pending',
                         'created_by_staff' => $teacher_id > 0 ? $teacher_id : (int) ( $set['teacher_id'] ?? 0 ),
                         'sequence'         => $seq,
                     ]
@@ -1716,6 +1721,42 @@ class QuestionSetService {
     }
 
     /**
+     * Is the logged-in person the teacher of this set, by an active assignment?
+     *
+     * This is deliberately NOT verify_assignment(). That one lets every school-wide user (principal, vice principal, exam
+     * officer) write to any subject, which is right for preparing questions on a teacher's behalf. This one answers the
+     * narrower question "was this subject given to ME?", by the same rule a teacher is held to: an active assignment for the
+     * subject in a class of the set's level (and department, when the set has one). A school-wide user who teaches a subject
+     * is then treated as its teacher, so their questions go through review instead of approving themselves. It never grants
+     * anything: the approval power still comes only from the approve capability.
+     */
+    public function actor_teaches_set( int $school_id, array $set ): bool {
+        global $wpdb;
+
+        $actor    = ( new Scope() )->actor();
+        $actor_id = (int) ( $actor['id'] ?? 0 );
+        if ( $actor_id <= 0 || ( $actor['type'] ?? '' ) !== Scope::ACTOR_STAFF ) {
+            return false;
+        }
+
+        $classes = $this->classes_in_scope( $school_id, absint( $set['level_id'] ?? 0 ), absint( $set['department_id'] ?? 0 ) );
+        if ( empty( $classes ) ) {
+            return false;
+        }
+
+        $placeholders = implode( ',', array_fill( 0, count( $classes ), '%d' ) );
+
+        return ! empty( $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT id FROM ' . Schema::table( 'staff_assignments' ) . "
+                 WHERE school_id = %d AND staff_id = %d AND subject_id = %d
+                   AND class_id IN ({$placeholders}) AND status = 'active' LIMIT 1",
+                array_merge( [ $school_id, $actor_id, absint( $set['subject_id'] ?? 0 ) ], $classes )
+            )
+        ) );
+    }
+
+    /**
      * Verify that a teacher is assigned to the subject+class pair.
      */
     private function verify_assignment( int $school_id, int $teacher_id, int $subject_id, int $level_id, int $department_id = 0 ): bool {
@@ -1829,6 +1870,20 @@ class QuestionSetService {
     }
 
     private function normalize_set( array $row ): array {
+        $set = $this->normalize_set_fields( $row );
+
+        // Lets the page treat a principal, vice principal or exam officer as the subject teacher for a subject given to them
+        // (submit button, teacher wording, no approve buttons on their own work). Worked out only for school-wide staff: for
+        // everyone else it is false, because a teacher is a teacher already and needs no special case.
+        $set['actor_teaches'] = false;
+        if ( ( new Scope() )->is_school_wide() ) {
+            $set['actor_teaches'] = $this->actor_teaches_set( $set['school_id'], $set );
+        }
+
+        return $set;
+    }
+
+    private function normalize_set_fields( array $row ): array {
         return [
             'id'              => absint( $row['id'] ),
             'school_id'       => absint( $row['school_id'] ),

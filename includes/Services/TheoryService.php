@@ -397,18 +397,22 @@ class TheoryService {
         // generator carries no class (or only a representative one) and is for a whole LEVEL, so a class is matched through
         // its level, the same key the rest of the Record Scores page uses. Matching only on the class hid the column for
         // every generated paper.
-        $row = $wpdb->get_row(
-            $wpdb->prepare(
-                'SELECT p.id FROM ' . Schema::table( 'exam_papers' ) . ' p
+        $match = 'SELECT p.id FROM ' . Schema::table( 'exam_papers' ) . ' p
                  INNER JOIN ' . Schema::table( 'classes' ) . " c ON c.id = %d AND c.school_id = p.school_id
-                 WHERE p.school_id = %d AND p.subject_id = %d AND p.theory_on_paper = 1 AND p.is_practice = 0
+                 WHERE p.school_id = %d AND p.subject_id = %d AND p.is_practice = 0
                    AND p.status IN ( 'published', 'closed', 'completed' )
-                   AND ( p.class_id = c.id OR ( ( p.class_id IS NULL OR p.class_id = 0 ) AND p.level_id = c.level_id ) )
-                 ORDER BY p.id DESC LIMIT 1",
-                $class_id,
-                $school_id,
-                $subject_id
-            ),
+                   AND ( p.class_id = c.id OR ( ( p.class_id IS NULL OR p.class_id = 0 ) AND p.level_id = c.level_id ) )";
+
+        // The flag on a paper is worked out when it is composed, and a teacher may tick "answered on paper" on the theory set
+        // afterwards, so a paper already out can carry a stale 0 and show only the Exam score. Re-read it from the sets for
+        // the papers this class and subject could be recording against. A paper somebody has already sat is left alone.
+        $papers_svc = new ExamPaperService();
+        foreach ( (array) $wpdb->get_col( $wpdb->prepare( $match . ' ORDER BY p.id DESC LIMIT 5', $class_id, $school_id, $subject_id ) ) as $pid ) {
+            $papers_svc->refresh_theory_on_paper( $school_id, absint( $pid ) );
+        }
+
+        $row = $wpdb->get_row(
+            $wpdb->prepare( str_replace( 'AND p.is_practice = 0', 'AND p.theory_on_paper = 1 AND p.is_practice = 0', $match ) . ' ORDER BY p.id DESC LIMIT 1', $class_id, $school_id, $subject_id ),
             ARRAY_A
         );
 

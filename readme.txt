@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.40.0
+Stable tag: 3.40.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,11 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.40.1 =
+- A principal, vice principal or exam officer who has been given a subject can now submit it for approval like its teacher. Submitting does not approve anything: approval is still a separate step. Their own questions in that subject start pending instead of approving themselves. A subject that is not theirs behaves exactly as before (they can prepare it, and its teacher submits it), and a teacher gains no new permission.
+- Theory marks on Record Scores: a paper whose theory is marked on paper now shows its Theory column even when the teacher ticked "answered on paper" after the paper was built. Before, such a paper showed only the Exam score. The paper now follows the teacher's choice when it is published and when Record Scores is opened. A paper that students have already sat is never changed, and a paper whose theory is typed on screen still shows no Theory column.
+- No database change. Nothing is lost or rewritten except that stored on-paper flag on papers nobody has sat.
 
 = 3.40.0 =
 - Retake a whole class. Beside Schedule on the timetable there is now a Retake button. Management sets the new date and time, the paper is unpublished, the sat sessions are cleared for the class, and the questions are kept. You are then offered to regenerate the timetable. The first sitting's scores are not lost: each student's earlier result stays on record.
