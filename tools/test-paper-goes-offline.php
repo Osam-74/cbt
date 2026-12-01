@@ -5,7 +5,7 @@
  * This is about the PAPER's published status only, not any student's timer.
  *   Opens at   = when the paper goes live to students.
  *   Closes at  = when the paper goes offline. Nothing before it takes the paper offline.
- *   No closing time set = the paper goes offline when the first sitting's length is over (as it always did).
+ *   No closing time set = the paper goes offline at the end of its opening day (never from a student's duration).
  * Builds its own papers (marked ZZPO) and removes them.
  */
 use EduCBTPro\Services\ExamPaperService;
@@ -40,9 +40,9 @@ $b = $paper( -25 * $H, 30, 23 * $H );
 $c = $paper( -47 * $H, 20, 1 * $H );
 // Closing time passed 1 minute ago.
 $d = $paper( -49 * $H, 60, -60 );
-// No closing time, first sitting over an hour ago: unchanged behaviour.
-$e = $paper( -3 * $H, 60, null );
-// No closing time, still inside the first sitting.
+// No closing time, opened two days ago, so its opening day is over.
+$e = $paper( -50 * $H, 60, null );
+// No closing time, opened ten minutes ago, so still its opening day.
 $f = $paper( -600, 60, null );
 // Not opened yet, closing time in the future.
 $g = $paper( 2 * $H, 60, 50 * $H );
@@ -58,8 +58,8 @@ $ok( 'one hour before its closing time: STILL LIVE', $st( $c ) === 'published', 
 $ok( 'the closing time has passed: OFFLINE', $st( $d ) === 'closed', $st( $d ) );
 $ok( 'closing time passed one second ago: OFFLINE', $st( $i ) === 'closed', $st( $i ) );
 $ok( 'one minute before the closing time: STILL LIVE', $st( $h ) === 'published', $st( $h ) );
-$ok( 'no closing time set and the first sitting is over: offline, exactly as it always did', $st( $e ) === 'closed', $st( $e ) );
-$ok( 'no closing time set, still inside the first sitting: live', $st( $f ) === 'published', $st( $f ) );
+$ok( 'no closing time set and its opening day is over: offline', $st( $e ) === 'closed', $st( $e ) );
+$ok( 'no closing time set, still its opening day: live (not closed after one sitting\'s length)', $st( $f ) === 'published', $st( $f ) );
 $ok( 'not opened yet: untouched', $st( $g ) === 'published', $st( $g ) );
 
 // Run the closer repeatedly, as every page load does: a live paper must never flip offline by being checked again.

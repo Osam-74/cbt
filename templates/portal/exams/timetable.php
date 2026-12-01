@@ -274,18 +274,18 @@ $educbt_body = static function () use ( $series, $series_id, $grouped, $flash, $
                                 <input type="hidden" name="series_id" value="<?php echo esc_attr( (string) $series_id ); ?>">
                                 <?php wp_nonce_field( 'educbt_retake_paper' ); ?>
                                 <div>
-                                    <label for="retake-at-<?php echo esc_attr( (string) $paper_id ); ?>">Retake date &amp; time</label>
+                                    <label for="retake-at-<?php echo esc_attr( (string) $paper_id ); ?>">Retake opens at (date &amp; time)</label>
                                     <input type="datetime-local" id="retake-at-<?php echo esc_attr( (string) $paper_id ); ?>" name="retake_at" required>
                                 </div>
                                 <div>
-                                    <label for="retake-dur-<?php echo esc_attr( (string) $paper_id ); ?>">Duration (minutes)</label>
+                                    <label for="retake-dur-<?php echo esc_attr( (string) $paper_id ); ?>">Each student's time (minutes)</label>
                                     <input type="number" id="retake-dur-<?php echo esc_attr( (string) $paper_id ); ?>" name="duration_minutes" min="5" max="300" step="5"
                                            value="<?php echo esc_attr( (string) max( 5, (int) round( (int) $p['duration_seconds'] / 60 ) ) ); ?>" required>
                                 </div>
                                 <div>
-                                    <label for="retake-close-<?php echo esc_attr( (string) $paper_id ); ?>">Closes at (optional)</label>
+                                    <label for="retake-close-<?php echo esc_attr( (string) $paper_id ); ?>">Paper closes at</label>
                                     <input type="datetime-local" id="retake-close-<?php echo esc_attr( (string) $paper_id ); ?>" name="closes_at">
-                                    <small class="educbt-muted">The last moment a student can START. Each student still gets the full Duration once they begin.</small>
+                                    <small class="educbt-muted">When the retake stops being available. Nobody can start after this, and a student still writing is submitted at this time. Leave blank and it closes at the end of its opening day (11:59 PM).</small>
                                 </div>
                                 <button type="submit" class="educbt-btn educbt-btn--primary">Set retake</button>
                                 <small class="educbt-muted" style="flex-basis:100%">The whole class sits this paper again. It is added here waiting to be published, and students cannot see it until you publish it. Nothing from the first sitting is removed.</small>
@@ -302,21 +302,21 @@ $educbt_body = static function () use ( $series, $series_id, $grouped, $flash, $
                                 <input type="hidden" name="series_id" value="<?php echo esc_attr( (string) $series_id ); ?>">
                                 <?php wp_nonce_field( 'educbt_reschedule_paper' ); ?>
                                 <div>
-                                    <label for="new-date-<?php echo esc_attr( (string) $paper_id ); ?>">Date &amp; time</label>
+                                    <label for="new-date-<?php echo esc_attr( (string) $paper_id ); ?>">Opens at (date &amp; time)</label>
                                     <input type="datetime-local" id="new-date-<?php echo esc_attr( (string) $paper_id ); ?>" name="new_scheduled_at"
                                            value="<?php echo esc_attr( $current_dt_local ); ?>" required>
                                 </div>
                                 <div>
-                                    <label for="dur-<?php echo esc_attr( (string) $paper_id ); ?>">Duration (minutes)</label>
+                                    <label for="dur-<?php echo esc_attr( (string) $paper_id ); ?>">Each student's time (minutes)</label>
                                     <input type="number" id="dur-<?php echo esc_attr( (string) $paper_id ); ?>" name="duration_minutes"
                                            min="5" max="300" step="5"
                                            value="<?php echo esc_attr( (string) max( 5, (int) round( (int) $p['duration_seconds'] / 60 ) ) ); ?>" required>
                                 </div>
                                 <div>
-                                    <label for="closes-<?php echo esc_attr( (string) $paper_id ); ?>">Closes at (optional)</label>
+                                    <label for="closes-<?php echo esc_attr( (string) $paper_id ); ?>">Paper closes at</label>
                                     <input type="datetime-local" id="closes-<?php echo esc_attr( (string) $paper_id ); ?>" name="closes_at"
                                            value="<?php echo esc_attr( (string) ( $p['closes_at_local'] ?? '' ) ); ?>">
-                                    <small class="educbt-muted">The last moment a student can START. Each student still gets the full Duration from when they begin, even past this time. Blank = the paper closes when the first Duration is over.</small>
+                                    <small class="educbt-muted">When the paper stops being available. Nobody can start after this, and a student still writing is submitted at this time. Each student gets their own minutes from when they start, or the time left before this, whichever is shorter. Leave blank and the paper closes at the end of its opening day (11:59 PM).</small>
                                 </div>
                                 <div>
                                     <label for="invig-<?php echo esc_attr( (string) $paper_id ); ?>">Invigilator</label>

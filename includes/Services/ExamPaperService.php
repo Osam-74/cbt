@@ -1213,25 +1213,24 @@ class ExamPaperService {
             return [ 'success' => false, 'errors' => $errors ];
         }
 
-        // When republishing, reset time windows that are in the past so the paper
-        // does not immediately auto-close again on the next portal load.
-        $update_fields = [ 'status' => 'published' ];
-        $update_format  = [ '%s' ];
-
-        if ( ! empty( $paper['closes_at'] ) && (int) strtotime( (string) $paper['closes_at'] ) <= time() ) {
-            $update_fields['closes_at'] = null;
-            $update_format[] = '%s';
-        }
-
-        // For exams (not practice), if the scheduled window has passed, push the
-        // start time to now so the exam is immediately live for its full duration.
+        // PUBLISHING AND SCHEDULING ARE SEPARATE. Publishing makes the paper ready; it does not open it and it does not touch
+        // the schedule. The paper opens at its "Opens at" time and closes at its closing time whenever it is published: a paper
+        // published at 7 PM for an 8 AM start stays closed to students until 8 AM, and its timestamps are exactly what the
+        // office set. (Publish used to rewrite the schedule, erasing a past closing time and moving the start to "now".)
+        //
+        // The one thing publish refuses is a paper whose window is ALREADY OVER, since students could never open it. Staff
+        // are told to reschedule it, which is the deliberate action for choosing a new window.
         if ( empty( $paper['is_practice'] ) ) {
-            $end_ts = strtotime( (string) $paper['scheduled_at'] ) + (int) $paper['duration_seconds'];
-            if ( $end_ts <= time() ) {
-                $update_fields['scheduled_at'] = current_time( 'mysql', true );
-                $update_format[] = '%s';
+            $closing = ( new \EduCBTPro\Core\ExamClock() )->paper_closes_at( $paper );
+            if ( $closing !== null && $closing <= time() ) {
+                return [ 'success' => false, 'errors' => [ 'window_already_over' ] ];
             }
+        } elseif ( ! empty( $paper['closes_at'] ) && (int) strtotime( (string) $paper['closes_at'] . ' UTC' ) <= time() ) {
+            return [ 'success' => false, 'errors' => [ 'window_already_over' ] ];
         }
+
+        $update_fields = [ 'status' => 'published' ];
+        $update_format = [ '%s' ];
 
         $wpdb->update( $papers, $update_fields, [ 'id' => $paper_id ], $update_format, [ '%d' ] );
 
@@ -1335,18 +1334,24 @@ class ExamPaperService {
             )
         );
 
-        // Close exams whose window has passed. The window ends at the "closes at" time the office set, when there is one: that
-        // is the last moment anyone may BEGIN, and it is how a school shares a few computers over a day or two, each student
-        // having their own timer. When no closing time was set it ends when the first sitting's time is up, as it always did.
-        // Someone already writing is never cut off by this: their own timer is handled in close_expired_attempts().
-        $wpdb->query(
-            $wpdb->prepare(
-                "UPDATE {$papers} SET status = 'closed'
-                 WHERE status = 'published' AND is_practice = 0
-                   AND COALESCE(closes_at, DATE_ADD(scheduled_at, INTERVAL duration_seconds SECOND)) <= %s",
-                $now
-            )
+        // Take a scheduled exam OFFLINE when its PAPER clock ends: the "Closes at" time, or, when none was set, the end of the
+        // scheduled day (ExamClock::paper_closes_at, the one place that rule lives). It never depends on any student's own
+        // duration, so the paper stays available for its whole window however many students sit and finish inside it.
+        $clock = new \EduCBTPro\Core\ExamClock();
+        $live  = (array) $wpdb->get_results(
+            "SELECT id, scheduled_at, closes_at FROM {$papers} WHERE status = 'published' AND is_practice = 0",
+            ARRAY_A
         );
+        $over = [];
+        foreach ( $live as $row ) {
+            $closing = $clock->paper_closes_at( [ 'scheduled_at' => $row['scheduled_at'], 'closes_at' => $row['closes_at'], 'is_practice' => 0 ] );
+            if ( $closing !== null && $clock->now() >= $closing ) {
+                $over[] = (int) $row['id'];
+            }
+        }
+        if ( $over ) {
+            $wpdb->query( "UPDATE {$papers} SET status = 'closed' WHERE status = 'published' AND id IN (" . implode( ',', $over ) . ')' );
+        }
 
         // Also close any in-progress attempts whose exam window has passed.
         // This runs on every page load so it works even when WP-CRON is disabled
@@ -1356,21 +1361,19 @@ class ExamPaperService {
     }
 
     /**
-     * Close in-progress attempts whose exam window has ended.
+     * Close in-progress attempts whose time is up. THE SERVER IS AUTHORITATIVE: this runs from the cron sweeper, on every
+     * page load, and from the attempt endpoints, so a student who closed the browser, lost connection or left the page
+     * idle is still submitted at the right moment.
      *
-     * A student who started an exam but never submitted (closed the tab, lost
-     * power, lost connectivity) leaves an attempt stuck at 'in_progress'. The
-     * AttemptSweeper cron should catch these, but WP-CRON is unreliable — it
-     * depends on site traffic and is often disabled in favour of server cron.
-     * This method runs on every init so attempts are closed promptly when anyone
-     * loads any page, including the teacher viewing the sessions list.
+     * An attempt's time is up at its EFFECTIVE DEADLINE, the EARLIER of
+     *   - started_at + duration_seconds + extension_seconds   (the student's own clock), and
+     *   - the paper's closing time                            (the paper clock),
+     * so Student D who starts at 1:30 PM on a paper closing at 2:00 PM is submitted at 2:00 PM, not 2:30 PM.
      *
-     * The window is the EARLIER of:
-     *   - scheduled_at + duration_seconds  (the exam's official end time)
-     *   - started_at + duration_seconds + extension_seconds  (the student's personal timer)
-     *
-     * Using the earlier of the two means a student who started late is still
-     * closed when the exam officially ends, not when their personal timer runs out.
+     * There is ONE implementation of that rule, ExamClock::effective_deadline(). The query below only narrows the rows to
+     * look at (every in-progress attempt on a paper that has opened); each candidate is then decided by ExamClock, so the
+     * countdown the student sees, the answer-save check, the submit check and this sweep can never disagree, whatever the
+     * school's timezone or daylight-saving rules.
      */
     public function close_expired_attempts(): int {
         global $wpdb;
@@ -1378,40 +1381,44 @@ class ExamPaperService {
         $attempts = Schema::table( 'attempts' );
         $papers   = Schema::table( 'exam_papers' );
         $now      = current_time( 'mysql', true );
+        $clock    = new \EduCBTPro\Core\ExamClock();
 
-        // Find in-progress attempts whose time is up.
-        //
-        // A student's time is THEIR OWN timer: from when they began, for the paper's duration, plus any extra time they were
-        // granted. That is what ends a sitting. The paper's window (its closing time) only decides who may BEGIN, so a student
-        // who started before it closed always gets to finish their own time, even if that runs past closing time.
-        //
-        // The one case where the paper's window ends a sitting is a paper with NO closing time set: there the first sitting's
-        // time is the whole window, so everyone stops when it is up, exactly as every such paper always has.
-        $rows = (array) $wpdb->get_results(
-            $wpdb->prepare(
-                "SELECT a.id, a.school_id FROM {$attempts} a
-                 INNER JOIN {$papers} p ON p.id = a.paper_id
-                 WHERE a.status = 'in_progress'
-                   AND (
-                       -- The student's own timer has run out.
-                       (a.started_at IS NOT NULL
-                           AND DATE_ADD(a.started_at,
-                               INTERVAL (p.duration_seconds + a.extension_seconds) SECOND) <= %s)
-                       OR
-                       -- A scheduled exam with NO closing time: the first sitting's window is the whole window, so everyone
-                       -- stops when it is up. This is how every such paper has always behaved and it is left exactly so.
-                       (p.is_practice = 0 AND p.closes_at IS NULL
-                           AND DATE_ADD(p.scheduled_at, INTERVAL p.duration_seconds SECOND) <= %s)
-                       OR
-                       -- Fallback: no duration set and the paper is now closed.
-                       (p.duration_seconds = 0 AND p.status = 'closed')
-                   )
-                 LIMIT 200",
-                $now,
-                $now
-            ),
+        $candidates = (array) $wpdb->get_results(
+            "SELECT a.id, a.school_id, a.started_at, a.extension_seconds,
+                    p.id AS paper_id, p.scheduled_at, p.closes_at, p.duration_seconds, p.is_practice, p.status AS paper_status
+             FROM {$attempts} a
+             INNER JOIN {$papers} p ON p.id = a.paper_id
+             WHERE a.status = 'in_progress'
+             ORDER BY a.id
+             LIMIT 2000",
             ARRAY_A
         );
+
+        $rows = [];
+        foreach ( $candidates as $c ) {
+            $shape = [
+                'time_started'      => (string) ( $c['started_at'] ?? '' ),
+                'extension_seconds' => (int) ( $c['extension_seconds'] ?? 0 ),
+            ];
+            $paper = [
+                'duration_seconds' => (int) $c['duration_seconds'],
+                'scheduled_at'     => $c['scheduled_at'],
+                'closes_at'        => $c['closes_at'],
+                'is_practice'      => (int) $c['is_practice'],
+            ];
+
+            if ( (int) $c['duration_seconds'] > 0 ) {
+                $up = $c['started_at'] !== null && $clock->has_expired( $shape, $paper );
+            } else {
+                // No personal duration: only the paper closing (or an office closing the paper by hand) ends the sitting.
+                $closing = $clock->paper_closes_at( $paper );
+                $up      = ( $closing !== null && $clock->now() >= $closing ) || (string) $c['paper_status'] === 'closed';
+            }
+
+            if ( $up ) {
+                $rows[] = [ 'id' => $c['id'], 'school_id' => $c['school_id'] ];
+            }
+        }
 
         if ( empty( $rows ) ) {
             return 0;

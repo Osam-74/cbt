@@ -4632,6 +4632,7 @@ class PortalActions {
             'not_composed'        => 'the paper has no usable questions yet. Make sure questions are approved and have options with correct answers marked.',
             'no_invigilator'      => 'no invigilator is assigned.',
             'no_duration'         => 'the paper has no duration.',
+            'window_already_over' => 'its opening window is already over. Use Reschedule to choose a new date, time and closing time, then publish it.',
             'paper_already_started' => 'this paper has already been started and cannot be published again.',
             'no_correct_answer'   => 'Mark which option is correct.',
             'question_needs_text_or_image' => 'The question needs text or an image.',
@@ -4960,6 +4961,11 @@ class PortalActions {
             $closes_at = str_replace( 'T', ' ', $closes_at_raw ) . ':00';
             $closes_at = get_gmt_from_date( $closes_at );
             if ( $closes_at && strtotime( $closes_at ) > 0 ) {
+                // The PAPER clock must make sense: it has to close AFTER it opens. A closing time at or before the opening
+                // time would be saved as a paper nobody can ever open, so it is refused with the reason.
+                if ( (int) strtotime( $closes_at . ' UTC' ) <= (int) strtotime( $new_scheduled_at . ' UTC' ) ) {
+                    $this->fail( 'The paper must close after it opens. Choose a closing time later than the opening time.' );
+                }
                 $update_fields['closes_at'] = $closes_at;
                 $update_format[] = '%s';
             }
@@ -5057,6 +5063,11 @@ class PortalActions {
         $minutes = absint( $_POST['duration_minutes'] ?? 0 );
         $closes  = sanitize_text_field( (string) ( $_POST['closes_at'] ?? '' ) );
         $closes  = $closes !== '' ? get_gmt_from_date( str_replace( 'T', ' ', $closes ) . ':00' ) : '';
+
+        // The paper clock must make sense: the retake has to close AFTER it opens.
+        if ( $closes !== '' && (int) strtotime( $closes . ' UTC' ) <= (int) strtotime( $gmt . ' UTC' ) ) {
+            $this->fail( 'The retake must close after it opens. Choose a closing time later than the opening time.' );
+        }
 
         $result = ( new \EduCBTPro\Services\ExamPaperService() )->retake_paper(
             $school_id,

@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.40.2
+Stable tag: 3.40.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,16 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.40.3 =
+- CORRECTION to 3.40.2. A student's time can never run past the paper's closing time. 3.40.2 let a student who had started keep their full time even after the paper closed; that was wrong and is reversed. Every student's deadline is now the EARLIER of (the moment they started plus their own minutes, plus any extra time given) and the paper's closing time. A student who starts at 1:30 PM on a paper that closes at 2:00 PM sees a 30 minute countdown and is submitted at 2:00 PM, not 2:30 PM. Extra time can never carry a student past the closing time either.
+- Two independent clocks, kept apart. The PAPER clock (when it opens and when it closes) is set from Opens at and Paper closes at on the timetable, and no student's minutes ever enter it. The STUDENT clock (each student's own minutes from the moment they start) is "Each student's time". The rule that combines them lives in one place and is used by the on-screen countdown, saving answers, submitting, resuming and the server sweep, so they can no longer disagree.
+- A paper opens at exactly its opening time. The 15 minute early entry is removed. Publishing a paper the evening before does not open it, and publishing no longer changes its dates: it used to move the opening time to "now" and erase a past closing time. Publishing a paper whose window is already over is now refused with a message to use Reschedule.
+- When no closing time is set the paper closes at the end of its opening day (11:59 PM school time). Before, it was worked out from one student's minutes, which is the wrong clock. Set "Paper closes at" to choose a different time. The timetable generator already sets one (opening time plus two hours), so only older papers and papers made by hand are affected.
+- The server submits students whose deadline has passed even if they closed the browser or lost connection, from the background check, from every page load and from the answer and submit requests. Submitting is safe to repeat: a student cannot be submitted or graded twice when both deadlines fall at the same moment.
+- A student arriving after a paper was taken offline is told it has closed instead of the vague "not available".
+- The timetable and retake forms now name the two clocks plainly and refuse a closing time that is not after the opening time.
+- No database change. Existing papers and stored timetables are untouched; only papers with no closing time are read differently (see above).
 
 = 3.40.2 =
 - A published paper now goes offline at the closing time set for it, and not before. Before, a paper that was opened for a window (for example opens Monday 9:00, closes Wednesday 9:00) was taken offline as soon as the length of ONE sitting had passed after its opening time, whatever closing time had been set. Now "Closes at" is the moment the paper goes offline. A paper with no closing time set still goes offline when its first sitting is over, exactly as before.

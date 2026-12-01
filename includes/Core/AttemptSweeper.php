@@ -74,10 +74,9 @@ class AttemptSweeper {
      * its own clock rather than waiting for a client that will never come back.
      */
     private function sweep_v2(): int {
-        // The rule for when an attempt's time is up lives in ONE place, ExamPaperService::close_expired_attempts(), which the
-        // page-load safety net also uses. This sweeper used to carry its own copy of that rule, and the two copies disagreed:
-        // one cut every student off when the paper's first sitting ended, whatever closing time the office had set, so a paper
-        // meant to stay open for a day or two (students taking turns on one computer) was shut early. One rule, one place.
+        // The rule for when an attempt's time is up lives in ONE place: ExamClock::effective_deadline(), the EARLIER of the
+        // student's own clock and the paper's closing time. ExamPaperService::close_expired_attempts() applies it to every
+        // in-progress attempt, and the page-load safety net calls the same function, so the two can never disagree.
         return ( new \EduCBTPro\Services\ExamPaperService() )->close_expired_attempts();
     }
 

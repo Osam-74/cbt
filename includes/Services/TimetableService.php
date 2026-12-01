@@ -67,10 +67,9 @@ class TimetableService {
             $date = substr( (string) $row['scheduled_at'], 0, 10 );
 
             $row['duration_minutes'] = (int) round( absint( $row['duration_seconds'] ) / 60 );
-            $row['ends_at']          = gmdate(
-                'Y-m-d H:i:s',
-                (int) strtotime( (string) $row['scheduled_at'] ) + absint( $row['duration_seconds'] )
-            );
+            // When the PAPER stops being available (its closing time), not when one student's time would end.
+            $closing = ( new \EduCBTPro\Core\ExamClock() )->paper_closes_at( $row );
+            $row['ends_at'] = $closing !== null ? gmdate( 'Y-m-d H:i:s', $closing ) : '';
 
             $grouped[ $date ][] = $row;
         }
@@ -161,7 +160,7 @@ class TimetableService {
         // Registration is now authoritative. The class fallback applies ONLY to a
         // student who has registered nothing at all, so a school that has not yet
         // rolled registration out is not locked out of its own examinations.
-        return (array) $wpdb->get_results(
+        $open_now = (array) $wpdb->get_results(
             $wpdb->prepare(
                 "SELECT p.id, p.scheduled_at, p.closes_at, p.duration_seconds, p.question_count,
                         p.requires_access_code, p.is_practice, p.delivery_mode, p.allow_review,
@@ -177,11 +176,7 @@ class TimetableService {
                  WHERE p.school_id = %d
                    AND p.status = 'published'
                    AND p.is_practice = 0
-                   AND DATE_SUB(p.scheduled_at, INTERVAL %d SECOND) <= %s
-                   AND (
-                       (p.closes_at IS NOT NULL AND p.closes_at > %s)
-                       OR (p.closes_at IS NULL AND DATE_ADD(p.scheduled_at, INTERVAL p.duration_seconds SECOND) > %s)
-                   )
+                   AND p.scheduled_at <= %s
                    AND (
                        (SELECT a3.status FROM {$attempts} a3
                          WHERE a3.paper_id = p.id AND a3.student_id = %d
@@ -206,9 +201,6 @@ class TimetableService {
                 $student_id,
                 $student_id,
                 $school_id,
-                self::EARLY_ENTRY_SECONDS,
-                $now,
-                $now,
                 $now,
                 $student_id,
                 $student_id,
@@ -220,6 +212,15 @@ class TimetableService {
             ),
             ARRAY_A
         );
+
+        // The PAPER clock decides whether the paper is still available: its "Closes at" time, or the end of the scheduled day
+        // when none was set. It is applied here through ExamClock, the one place the rule lives, and never from any student's
+        // duration. (A student who is already writing keeps appearing so they can resume until their own effective deadline.)
+        $clock = new \EduCBTPro\Core\ExamClock();
+        return array_values( array_filter( $open_now, static function ( array $row ) use ( $clock ): bool {
+            $closing = $clock->paper_closes_at( [ 'scheduled_at' => $row['scheduled_at'], 'closes_at' => $row['closes_at'], 'is_practice' => 0 ] );
+            return $closing === null || $clock->now() < $closing;
+        } ) );
     }
 
     /**
@@ -293,7 +294,9 @@ class TimetableService {
         }
 
         if ( (string) $paper['status'] !== 'published' ) {
-            return [ 'allowed' => false, 'reason' => 'paper_not_published' ];
+            // A paper taken offline (its closing time passed, or the office closed it) tells the student it has CLOSED, not
+            // the vaguer "not available", so a student who arrives late knows to see their teacher rather than wait.
+            return [ 'allowed' => false, 'reason' => (string) $paper['status'] === 'closed' ? 'window_closed' : 'paper_not_published' ];
         }
 
         // Access gate: the student must be registered for this paper's subject
@@ -341,11 +344,13 @@ class TimetableService {
             return [ 'allowed' => false, 'reason' => 'subject_not_registered' ];
         }
 
-        $now   = (int) strtotime( current_time( 'mysql', true ) );
-        $start = (int) strtotime( (string) $paper['scheduled_at'] );
-        $end   = $start + absint( $paper['duration_seconds'] );
+        // Two independent clocks (see ExamClock). THIS is the PAPER clock: the paper can be started from its scheduled start
+        // time, exactly, until its closing time. Publishing it earlier does not open it. No student's duration is involved.
+        $clock = new \EduCBTPro\Core\ExamClock();
+        $now   = $clock->now();
+        $start = (int) $clock->paper_opens_at( $paper );
 
-        if ( $now < $start - self::EARLY_ENTRY_SECONDS ) {
+        if ( $now < $start ) {
             return [ 'allowed' => false, 'reason' => 'too_early' ];
         }
 
@@ -354,17 +359,15 @@ class TimetableService {
         // available. The test stays open as long as it is published, unless an
         // optional closes_at time has been set and has passed.
         if ( ! empty( $paper['is_practice'] ) ) {
-            if ( ! empty( $paper['closes_at'] ) && $now >= (int) strtotime( (string) $paper['closes_at'] ) ) {
+            $practice_close = $clock->paper_closes_at( $paper );
+            if ( $practice_close !== null && $now >= $practice_close ) {
                 return [ 'allowed' => false, 'reason' => 'window_closed' ];
             }
         } else {
-            // For scheduled examinations, the sitting window is scheduled_at + duration.
-            // If closes_at is set, use it as the hard cutoff instead.
-            $window_end = $end;
-            if ( ! empty( $paper['closes_at'] ) && $paper['closes_at'] !== '0000-00-00 00:00:00' ) {
-                $window_end = (int) strtotime( (string) $paper['closes_at'] );
-            }
-            if ( $now >= $window_end ) {
+            // A scheduled examination stops being available at the paper's closing time: "Closes at", or the end of the
+            // scheduled day when none was set. Never scheduled_at + one student's duration.
+            $window_end = $clock->paper_closes_at( $paper );
+            if ( $window_end !== null && $now >= $window_end ) {
                 return [ 'allowed' => false, 'reason' => 'window_closed' ];
             }
         }

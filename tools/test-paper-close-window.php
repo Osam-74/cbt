@@ -6,8 +6,9 @@
  * The rule, in the words a school uses:
  *   - "Starts at" is when students may begin. "Closes at" is the last moment anyone may BEGIN.
  *   - "Duration" is how long each student has once they begin. Their own timer, counted from when THEY started.
- *   - A student who began before closing time is allowed to finish their own full time, even if that runs past closing time.
- *   - With no closing time set, the paper closes when the first sitting's time is up (as it always did).
+ *   - A student's deadline is the EARLIER of their own timer and the paper's closing time, so nobody writes past closing time.
+ *   - With no closing time set, the paper closes at the end of its opening day. It is never derived from a student's duration.
+ *   (The complete specification is tested in tools/test-exam-timing.php; this suite is an additional safety net.)
  * So a paper that starts Monday 9:00 with 1 hour duration and closes Wednesday 9:00 (48 hours) lets several students share one
  * computer on Monday and Tuesday, each with their own hour, and shuts to NEW starts on Wednesday 9:00.
  *
@@ -84,18 +85,23 @@ $a_late = $attempt( $p_done, $student(), -2 * $H - 600 ); // began 10 minutes be
 $svc->maybe_auto_close();
 $ok( 'past its closes-at time the paper is closed', $status( $p_done ) === 'closed', $status( $p_done ) );
 
-// ── 5. a student who began just before closing may finish their own full time (the closing time stops NEW starts)
+// ── 5. a student who began just before closing is submitted AT closing time, never given time past it
+//      (their effective deadline is the EARLIER of their own timer and the paper's closing time)
 $p_edge = $paper( -3 * $H, $H, -600 );                   // closed 10 minutes ago
-$a_edge = $attempt( $p_edge, $student(), -1200 );        // began 20 minutes ago (10 min before closing), has 40 min left
+$a_edge = $attempt( $p_edge, $student(), -1200 );        // began 20 minutes ago (10 min before closing), 40 min of own time unused
 $svc->maybe_auto_close();
-$ok( 'closing time stops NEW starts but lets someone already writing finish their own time', $astatus( $a_edge ) === 'in_progress', $astatus( $a_edge ) );
-$ok( '...while the paper itself no longer accepts anyone new', $status( $p_edge ) === 'closed' || $status( $p_edge ) === 'published' );
+$ok( 'the paper closing ends a sitting still running on it, even with their own time unused', $astatus( $a_edge ) === 'submitted', $astatus( $a_edge ) );
+$ok( '...and the paper itself is closed to anyone new', $status( $p_edge ) === 'closed' );
 
-// ── 6. NO closing time set: unchanged. It closes when the first sitting's time is up, exactly as before.
-$p_none = $paper( -3 * $H, $H, null );
+// ── 6. NO closing time set: the paper closes at the END OF ITS OPENING DAY, never from one student's duration.
+//      (Opened a minute ago so it is still its opening day; a paper opened two days ago has passed its day.)
+$p_none = $paper( -60, $H, null );
 $a_none = $attempt( $p_none, $student(), -30 * 60 );
 $svc->maybe_auto_close();
-$ok( 'no closing time set: the paper closes when the first sitting is over (as it always did)', $status( $p_none ) === 'closed', $status( $p_none ) );
+$ok( 'no closing time set: the paper is NOT closed after one sitting\'s length, it stays open for its day', $status( $p_none ) === 'published', $status( $p_none ) );
+$p_none_old = $paper( -50 * $H, $H, null );
+$svc->maybe_auto_close();
+$ok( 'no closing time set: once its opening day has ended the paper is closed', $status( $p_none_old ) === 'closed', $status( $p_none_old ) );
 
 // ── 7. a paper still inside its first sitting is untouched either way
 $p_live = $paper( -600, $H, 48 * $H );
@@ -121,10 +127,10 @@ $a_sw_out = $attempt( $p_sw, $student(), -75 * 60 );     // began 75 minutes ago
 ( new \EduCBTPro\Core\AttemptSweeper() )->run();
 $ok( 'sweeper: a student still inside their own time is left alone on a 48h window', $astatus( $a_sw_ok ) === 'in_progress', $astatus( $a_sw_ok ) );
 $ok( 'sweeper: a student whose own time is over is closed', $astatus( $a_sw_out ) !== 'in_progress', $astatus( $a_sw_out ) );
-$p_sw2 = $paper( -3 * $H, $H, null );
+$p_sw2 = $paper( -50 * $H, $H, null );
 $a_sw2 = $attempt( $p_sw2, $student(), -1200 );
 ( new \EduCBTPro\Core\AttemptSweeper() )->run();
-$ok( 'sweeper: a paper with no closing time still stops everyone when the first sitting is over', $astatus( $a_sw2 ) !== 'in_progress', $astatus( $a_sw2 ) );
+$ok( 'sweeper: a paper with no closing time whose opening day has ended stops everyone', $astatus( $a_sw2 ) !== 'in_progress', $astatus( $a_sw2 ) );
 
 // ── tidy
 $in = static fn( array $a ) => $a ? implode( ',', array_map( 'intval', $a ) ) : '0';
