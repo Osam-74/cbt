@@ -371,7 +371,7 @@ $educbt_body = static function () use (
                             <button type="button" class="educbt-link-muted educbt-expand-btn" data-attempt="<?php echo esc_attr( (string) $row['attempt_id'] ); ?>">
                                 ▼ Details
                             </button>
-                            <?php if ( (string) $row['status'] === 'submitted' || (string) $row['status'] === 'graded' ): ?>
+                            <?php /* A finished sitting on an examination is a record and is never deleted; Reattempt is for CA/practice tests only. */ if ( $is_practice && ( (string) $row['status'] === 'submitted' || (string) $row['status'] === 'graded' ) ): ?>
                             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline" onsubmit="return confirm('This will delete this student\'s attempt and allow them to retake the test. Continue?')">
                                 <?php wp_nonce_field( 'educbt_reset_attempt' ); ?>
                                 <input type="hidden" name="action" value="educbt_reset_attempt">

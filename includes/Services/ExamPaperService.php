@@ -320,10 +320,13 @@ class ExamPaperService {
      *
      * @return array<string,mixed>|null
      */
-    public function find_clash( int $school_id, int $class_id, string $scheduled_at, int $duration_seconds, int $ignore_paper_id = 0 ): ?array {
+    public function find_clash( int $school_id, int $class_id, string $scheduled_at, int $duration_seconds, int $ignore_paper_id = 0, bool $is_gmt = false ): ?array {
         global $wpdb;
 
-        $start = get_gmt_from_date( $scheduled_at );
+        // Papers are stored in GMT. A caller holding a LOCAL time (the create form) leaves $is_gmt false and it is converted; a caller that
+        // already holds a GMT time (retake, schedule save) passes true. Converting a GMT value as if it were local moves the window by the
+        // site's UTC offset, so a clash exactly one paper-length away could be missed.
+        $start = $is_gmt ? $scheduled_at : get_gmt_from_date( $scheduled_at );
         $table = Schema::table( 'exam_papers' );
 
         $row = $wpdb->get_row(
@@ -466,7 +469,7 @@ class ExamPaperService {
             return [ 'success' => false, 'error' => 'no_duration' ];
         }
 
-        $clash = $this->find_clash( $school_id, absint( $old['class_id'] ?? 0 ), $scheduled_at_gmt, $duration, $paper_id );
+        $clash = $this->find_clash( $school_id, absint( $old['class_id'] ?? 0 ), $scheduled_at_gmt, $duration, $paper_id, true );
         if ( $clash ) {
             return [ 'success' => false, 'error' => 'clash', 'clash' => $clash ];
         }
@@ -1243,6 +1246,116 @@ class ExamPaperService {
         ] );
 
         return [ 'success' => true ];
+    }
+
+    /**
+     * Save a paper's timings: when it opens, how long each student has, and when the paper closes.
+     *
+     * This is the ONE place those three values are validated and written. The Reschedule form on the timetable and the Publish
+     * confirmation both call it, so they write the same exam_papers columns the timetable and the student portal read, and the
+     * clash and closing-time rules cannot drift apart. It writes nothing else: no status, no questions, no attempts.
+     *
+     * @param string $opens_local   "Y-m-d\TH:i" or "Y-m-d H:i" in the site timezone (what a datetime-local field sends)
+     * @param int    $minutes       each student's time; clamped to 5..300 like the Reschedule form
+     * @param string $closes_local  same format, or '' to clear the closing time
+     * @param bool   $for_publish   true when these timings are about to be published: a window that is ALREADY OVER is then refused here,
+     *                              before anything is written, so a refused publish can never leave the schedule changed. Reschedule passes
+     *                              false: moving a past paper to a new window is exactly what Reschedule is for.
+     * @return array{success:bool,error?:string,opens_at?:string,closes_at?:?string,duration_seconds?:int,clash?:array}
+     */
+    public function save_schedule( int $school_id, int $paper_id, string $opens_local, int $minutes, string $closes_local, bool $for_publish = false ): array {
+        global $wpdb;
+        $papers = Schema::table( 'exam_papers' );
+        $paper  = $wpdb->get_row( $wpdb->prepare( "SELECT id, class_id, duration_seconds, is_practice FROM {$papers} WHERE id = %d AND school_id = %d", $paper_id, $school_id ), ARRAY_A );
+        if ( ! $paper ) {
+            return [ 'success' => false, 'error' => 'paper_not_found' ];
+        }
+
+        $to_gmt = static function ( string $local ): string {
+            $local = trim( str_replace( 'T', ' ', $local ) );
+            if ( $local === '' ) { return ''; }
+            if ( strlen( $local ) === 16 ) { $local .= ':00'; }
+            $gmt = get_gmt_from_date( $local );
+            return ( $gmt && strtotime( $gmt . ' UTC' ) > 0 ) ? $gmt : '';
+        };
+
+        $opens_gmt = $to_gmt( $opens_local );
+        if ( $opens_gmt === '' ) {
+            return [ 'success' => false, 'error' => 'invalid_open' ];
+        }
+
+        $duration_s = (int) $paper['duration_seconds'];
+        if ( $minutes > 0 ) {
+            $duration_s = min( 300, max( 5, $minutes ) ) * 60;
+        }
+
+        $closes_gmt = null;
+        if ( trim( $closes_local ) !== '' ) {
+            $closes_gmt = $to_gmt( $closes_local );
+            if ( $closes_gmt === '' ) {
+                return [ 'success' => false, 'error' => 'invalid_close' ];
+            }
+            // The paper clock must make sense: it closes AFTER it opens.
+            if ( (int) strtotime( $closes_gmt . ' UTC' ) <= (int) strtotime( $opens_gmt . ' UTC' ) ) {
+                return [ 'success' => false, 'error' => 'close_before_open' ];
+            }
+        }
+
+        $clash = $this->find_clash( $school_id, (int) $paper['class_id'], $opens_gmt, $duration_s, $paper_id, true );
+        if ( $clash ) {
+            return [ 'success' => false, 'error' => 'clash', 'clash' => $clash ];
+        }
+
+        if ( $for_publish ) {
+            // Same rule publish() applies, evaluated on the NEW timings, before they are saved. With no closing time the paper clock
+            // closes at the end of the opening day (ExamClock), so a past opening day is over too.
+            $candidate = $paper + [ 'scheduled_at' => $opens_gmt, 'closes_at' => $closes_gmt, 'duration_seconds' => $duration_s ];
+            $closing   = empty( $paper['is_practice'] ) ? ( new \EduCBTPro\Core\ExamClock() )->paper_closes_at( $candidate ) : ( $closes_gmt ? (int) strtotime( $closes_gmt . ' UTC' ) : null );
+            if ( $closing !== null && $closing <= time() ) {
+                return [ 'success' => false, 'error' => 'window_over' ];
+            }
+        }
+
+        $wpdb->update(
+            $papers,
+            [ 'scheduled_at' => $opens_gmt, 'duration_seconds' => $duration_s, 'closes_at' => $closes_gmt ],
+            [ 'id' => $paper_id, 'school_id' => $school_id ],
+            [ '%s', '%d', '%s' ],
+            [ '%d', '%d' ]
+        );
+
+        return [ 'success' => true, 'opens_at' => $opens_gmt, 'closes_at' => $closes_gmt, 'duration_seconds' => $duration_s ];
+    }
+
+    /**
+     * How many students would see this paper. Uses the SAME rule the student portal uses (TimetableService::active_for_student):
+     * an ACTIVE student registered for the subject, or, only for a student who has registered nothing at all, one actively enrolled in the
+     * paper's class this session. Counted from the school's student records, so the number the office reads here is the number
+     * who will actually be offered the paper.
+     */
+    public function eligible_student_count( int $school_id, int $paper_id ): int {
+        global $wpdb;
+        $papers = Schema::table( 'exam_papers' ); $students = Schema::table( 'students' ); $reg = Schema::table( 'student_subjects' );
+        $enr = Schema::table( 'enrollments' ); $ses = Schema::table( 'academic_sessions' );
+        $paper = $wpdb->get_row( $wpdb->prepare( "SELECT subject_id, class_id FROM {$papers} WHERE id = %d AND school_id = %d", $paper_id, $school_id ), ARRAY_A );
+        if ( ! $paper ) { return 0; }
+
+        return (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT COUNT(DISTINCT st.id) FROM {$students} st
+              WHERE st.school_id = %d AND st.status = 'active'
+                AND (
+                    EXISTS (SELECT 1 FROM {$reg} rs WHERE rs.student_id = st.id AND rs.subject_id = %d)
+                    OR (
+                        NOT EXISTS (SELECT 1 FROM {$reg} rs2 WHERE rs2.student_id = st.id)
+                        AND %d > 0
+                        AND EXISTS (
+                            SELECT 1 FROM {$enr} e INNER JOIN {$ses} ss ON ss.id = e.session_id AND ss.is_current = 1
+                             WHERE e.student_id = st.id AND e.class_id = %d AND e.status = 'active'
+                        )
+                    )
+                )",
+            $school_id, (int) $paper['subject_id'], (int) $paper['class_id'], (int) $paper['class_id']
+        ) );
     }
 
     /**

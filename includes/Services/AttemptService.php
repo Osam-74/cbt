@@ -798,6 +798,21 @@ class AttemptService {
             return [ 'success' => false, 'errors' => [ 'attempt_not_found' ] ];
         }
 
+        // A FINISHED sitting on an examination paper is a record, and a record is never deleted: not by a teacher, not by the office, not
+        // by a crafted request. Its answers and score are what the report card was built from. Practice tests and CA tests (is_practice)
+        // can be reset so a student can try again, and a sitting still IN PROGRESS can be reset because nothing has been marked from it.
+        // A genuine mistake on an examination is put right by a class retake, which keeps the first sitting and every mark.
+        if ( in_array( (string) $attempt['status'], [ 'submitted', 'graded' ], true ) ) {
+            $is_practice = (int) $wpdb->get_var( $wpdb->prepare(
+                'SELECT is_practice FROM ' . Schema::table( 'exam_papers' ) . ' WHERE id = %d AND school_id = %d',
+                (int) $attempt['paper_id'],
+                $school_id
+            ) );
+            if ( $is_practice !== 1 ) {
+                return [ 'success' => false, 'errors' => [ 'finished_exam_is_a_record' ] ];
+            }
+        }
+
         // Delete the attempt's answers first (FK safety)
         $wpdb->delete(
             Schema::table( 'attempt_answers' ),

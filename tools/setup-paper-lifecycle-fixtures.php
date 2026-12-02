@@ -23,6 +23,7 @@ $teardown = static function () use ( $wpdb, $P ) {
         foreach ( [ 'questions', 'question_sets', 'student_subjects' ] as $t ) { $wpdb->query( "DELETE FROM {$P}$t WHERE subject_id = " . (int) $sid ); }
         $wpdb->query( "DELETE FROM {$P}subjects_v2 WHERE id = " . (int) $sid );
     }
+    $wpdb->query( "DELETE FROM {$P}exam_series WHERE title = 'ZZLC Series'" );
     require_once ABSPATH . 'wp-admin/includes/user.php';
     foreach ( (array) $wpdb->get_col( "SELECT ID FROM {$wpdb->users} WHERE user_login LIKE 'zlc\\_%'" ) as $id ) { wp_delete_user( (int) $id ); }
     $wpdb->query( "DELETE FROM {$P}staff WHERE last_name = 'ZLC'" );
@@ -50,8 +51,12 @@ $ou = $mk( 'zlc_officer', 'educbt_exam_officer' ); $tu = $mk( 'zlc_teacher', 'ed
 $wpdb->insert( "{$P}staff", [ 'school_id' => $S, 'staff_number' => 'ZLC/eo', 'wp_user_id' => $ou, 'first_name' => 'Zed', 'last_name' => 'ZLC', 'role_slug' => 'educbt_exam_officer', 'status' => 'active' ] ); $eo_staff = (int) $wpdb->insert_id;
 $wpdb->insert( "{$P}staff", [ 'school_id' => $S, 'staff_number' => 'ZLC/t', 'wp_user_id' => $tu, 'first_name' => 'Zed', 'last_name' => 'ZLC', 'role_slug' => 'educbt_teacher', 'status' => 'active' ] );
 
-$paper = static function ( int $opens, ?int $closes, string $status, string $label ) use ( $wpdb, $P, $S, $subj, $cl, $q, $eo_staff, $g, $now ): int {
-    $wpdb->insert( "{$P}exam_papers", [ 'school_id' => $S, 'subject_id' => $subj, 'class_id' => (int) $cl['id'], 'level_id' => (int) $cl['level_id'], 'scheduled_at' => $g( $now + $opens ), 'closes_at' => $closes === null ? null : $g( $now + $closes ), 'duration_seconds' => 3600, 'question_count' => 1, 'total_marks' => 1, 'status' => $status, 'is_practice' => 0, 'delivery_mode' => 'cbt', 'requires_access_code' => 0, 'venue' => $label ] );
+// A real examination series, created by the app's own service, so these papers sit in a timetable the way production papers do.
+$ser = ( new \EduCBTPro\Services\ExamPaperService() )->create_series( $S, [ 'title' => 'ZZLC Series', 'series_type' => 'terminal', 'session_id' => $ses, 'term_id' => $trm ] );
+$series_id = (int) ( $ser['series_id'] ?? $ser['id'] ?? 0 );
+if ( $series_id <= 0 ) { fwrite( STDERR, 'could not create the fixture series: ' . json_encode( $ser ) . "\n" ); }
+$paper = static function ( int $opens, ?int $closes, string $status, string $label ) use ( $wpdb, $P, $S, $subj, $cl, $q, $eo_staff, $g, $now, $series_id ): int {
+    $wpdb->insert( "{$P}exam_papers", [ 'school_id' => $S, 'series_id' => $series_id, 'subject_id' => $subj, 'class_id' => (int) $cl['id'], 'level_id' => (int) $cl['level_id'], 'scheduled_at' => $g( $now + $opens ), 'closes_at' => $closes === null ? null : $g( $now + $closes ), 'duration_seconds' => 3600, 'question_count' => 1, 'total_marks' => 1, 'status' => $status, 'is_practice' => 0, 'delivery_mode' => 'cbt', 'requires_access_code' => 0, 'venue' => $label ] );
     $id = (int) $wpdb->insert_id;
     $wpdb->insert( "{$P}paper_questions", [ 'school_id' => $S, 'paper_id' => $id, 'question_id' => $q, 'sort_order' => 1, 'marks' => 1 ] );
     $wpdb->insert( "{$P}paper_invigilators", [ 'school_id' => $S, 'paper_id' => $id, 'staff_id' => $eo_staff, 'assigned_mode' => 'manual' ] );

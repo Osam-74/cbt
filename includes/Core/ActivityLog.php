@@ -75,6 +75,21 @@ class ActivityLog {
             'educbt_paper_published' => static fn( array $p ): string =>
                 'Published an exam paper',
 
+            // A manual withdrawal is recorded here, and only here: the paper itself keeps no "withdrawn" fact, because once its closing time
+            // passes it is simply Closed. This entry is how a withdrawal by hand is told apart, afterwards, from a paper that closed on its own.
+            'educbt_paper_withdrawn' => static function ( array $p ): string {
+                $was = (string) ( $p['was_state'] ?? '' );
+                $n   = absint( $p['submitted'] ?? 0 );
+                return sprintf(
+                    'Unpublished an exam paper by hand (it was %s)%s',
+                    $was !== '' ? strtolower( $was ) : 'published',
+                    $n > 0 ? sprintf( '; %d sitting(s) submitted with their answers kept', $n ) : ''
+                );
+            },
+
+            'educbt_paper_retake_created' => static fn( array $p ): string =>
+                sprintf( 'Set a class retake (replaces paper #%d)', absint( $p['old_paper_id'] ?? 0 ) ),
+
             'educbt_scores_awarded' => static fn( array $p ): string =>
                 sprintf( 'Entered %d scores', absint( $p['saved'] ?? 0 ) ),
 
@@ -146,7 +161,7 @@ class ActivityLog {
                 'user_id'     => get_current_user_id(),
                 'action'      => substr( (string) $describe( $payload ), 0, 250 ),
                 'object_type' => substr( str_replace( 'educbt_', '', $event ), 0, 90 ),
-                'object_id'   => absint( $payload['id'] ?? 0 ),
+                'object_id'   => absint( $payload['id'] ?? $payload['paper_id'] ?? 0 ),
                 'created_at'  => current_time( 'mysql', true ),
             ],
             [ '%d', '%d', '%s', '%s', '%d', '%s' ]

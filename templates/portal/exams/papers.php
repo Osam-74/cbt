@@ -726,6 +726,23 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
         t.classList.toggle('is-open', open);
         var owner = t.closest('tr'); if (owner) { owner.classList.toggle('educbt-paper-row--open', open); }
     });
+    /* PUBLISH: for a paper that has a confirmation, the Publish button opens it instead of posting straight away. Without this script
+       (or if <dialog> is unsupported) the button posts exactly as it always did, so Publish can never become unusable. */
+    document.addEventListener('click', function (e) {
+        var pub = e.target.closest ? e.target.closest('tr.educbt-paper-row .educbt-actions form[data-lc-action="publish"] button') : null;
+        if (pub) {
+            var row = pub.closest('tr.educbt-paper-row'), dlg = row ? row.querySelector('dialog[data-pub-modal]') : null;
+            if (dlg && typeof dlg.showModal === 'function') { e.preventDefault(); dlg.showModal(); var f = dlg.querySelector('input'); if (f) { f.focus(); } }
+            return;
+        }
+        var cancel = e.target.closest ? e.target.closest('[data-pub-cancel]') : null;
+        if (cancel) { var d = cancel.closest('dialog'); if (d) { d.close(); } return; }
+        if (e.target && e.target.matches && e.target.matches('dialog[data-pub-modal]')) { e.target.close(); }   /* a click on the backdrop */
+    });
+    document.addEventListener('submit', function (e) {
+        var f = e.target; if (!f || !f.hasAttribute || !f.hasAttribute('data-pub-form')) { return; }
+        var b = f.querySelector('[data-pub-confirm]'); if (b) { b.disabled = true; b.textContent = 'Publishing...'; }   /* one click, one publish */
+    });
     function fit(btn) {
         btn.style.setProperty('--tip-shift', '0px');
         var tip = btn.getAttribute('data-tip') || ''; if (!tip) { return; }
@@ -810,8 +827,30 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
                         require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-lifecycle-actions.php';
                         $p_actions_html = ob_get_clean();
                         $p_more_panel   = $lc_more_html !== '' || $p_code_state;
+
+                        // PUBLISH CONFIRMATION: shown for a paper that offers Publish and is not a CA/practice paper. It carries what the office
+                        // needs to see before releasing a paper, and the three timings, pre-filled from the saved schedule in the site timezone.
+                        $p_publish_modal = '';
+                        if ( in_array( \EduCBTPro\Services\PaperLifecycleService::ACTION_PUBLISH, $lc_actions, true ) && ! $p_is_ca ) {
+                            $pm_to_local = static function ( $gmt ): string {
+                                $gmt = (string) $gmt;
+                                return ( $gmt === '' || $gmt === '0000-00-00 00:00:00' ) ? '' : str_replace( ' ', 'T', substr( get_date_from_gmt( $gmt ), 0, 16 ) );
+                            };
+                            $pm = [
+                                'id'       => (int) $p['id'],
+                                'subject'  => (string) $p['subject_name'],
+                                'class'    => educbt_class_level_name( (string) $p['class_name'] ),
+                                'eligible' => ( new \EduCBTPro\Services\ExamPaperService() )->eligible_student_count( $school_id, (int) $p['id'] ),
+                                'opens'    => $pm_to_local( $p['scheduled_at'] ?? '' ),
+                                'minutes'  => max( 5, (int) round( (int) $p['duration_seconds'] / 60 ) ),
+                                'closes'   => $pm_to_local( $p['closes_at'] ?? '' ),
+                            ];
+                            ob_start();
+                            require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-publish-modal.php';
+                            $p_publish_modal = ob_get_clean();
+                        }
                         ?>
-                        <td data-label="Actions" class="educbt-paper-actions educbt-card-actions"><?php echo $p_actions_html; // built from escaped parts in the partial ?></td>
+                        <td data-label="Actions" class="educbt-paper-actions educbt-card-actions"><?php echo $p_actions_html; // built from escaped parts in the partial ?><?php echo $p_publish_modal; // a closed <dialog>, escaped inside the partial ?></td>
                     </tr>
                     <?php if ( $p_more_panel ) : ?>
                     <tr class="educbt-more-row" id="<?php echo esc_attr( $lc_more_id ); ?>" hidden>

@@ -1999,13 +1999,53 @@ class PortalActions {
             $this->fail( 'You do not have permission to publish papers.' );
         }
 
-        $result = ( new \EduCBTPro\Services\ExamPaperService() )->publish( $school_id, absint( $_POST['paper_id'] ?? 0 ) );
+        $paper_id = absint( $_POST['paper_id'] ?? 0 );
+        $service  = new \EduCBTPro\Services\ExamPaperService();
+
+        // The Publish confirmation sends the timings the office reviewed. They are saved through the same routine as Reschedule
+        // (same columns the timetable and the student portal read) BEFORE publishing, so a refused timing never half-publishes.
+        // A request without timings (older forms, WAEC practice) publishes exactly as before and leaves the schedule alone.
+        if ( isset( $_POST['new_scheduled_at'] ) ) {
+            $saved = $service->save_schedule(
+                $school_id,
+                $paper_id,
+                sanitize_text_field( (string) wp_unslash( $_POST['new_scheduled_at'] ) ),
+                absint( $_POST['duration_minutes'] ?? 0 ),
+                sanitize_text_field( (string) wp_unslash( $_POST['closes_at'] ?? '' ) ),
+                true   // for publishing: a window that is already over is refused before anything is saved
+            );
+            if ( empty( $saved['success'] ) ) {
+                $this->fail( $this->schedule_error( $saved ) );
+            }
+        }
+
+        $result = $service->publish( $school_id, $paper_id );
 
         if ( empty( $result['success'] ) ) {
             $this->fail( 'Cannot publish yet: ' . $this->readable( $result['errors'] ?? [] ) );
         }
 
         $this->succeed( [ 'type' => 'published' ] );
+    }
+
+    /** The words for a refused schedule, shared by Publish and Reschedule so both say the same thing. */
+    private function schedule_error( array $saved ): string {
+        switch ( (string) ( $saved['error'] ?? '' ) ) {
+            case 'invalid_open':      return 'Please choose a valid opening date and time.';
+            case 'invalid_close':     return 'That closing date and time is not valid.';
+            case 'close_before_open': return 'The paper must close after it opens. Choose a closing time later than the opening time.';
+            case 'window_over':       return 'Cannot publish: that opening window is already over, so students could never open the paper. Choose a later opening and closing time. Nothing was changed.';
+            case 'paper_not_found':   return 'That paper could not be found.';
+            case 'clash':
+                $c = (array) ( $saved['clash'] ?? [] );
+                return sprintf(
+                    'Cannot schedule: clashes with %s for %s at %s.',
+                    $c['subject_name'] ?? 'another exam',
+                    $c['class_name'] ?? 'a class',
+                    wp_date( 'g:ia', strtotime( (string) ( $c['scheduled_at'] ?? 'now' ) . ' UTC' ) )
+                );
+        }
+        return 'The schedule could not be saved.';
     }
 
     /**
@@ -2109,6 +2149,9 @@ class PortalActions {
         $result = ( new \EduCBTPro\Services\AttemptService() )->reset_attempt( $school_id, $attempt_id );
 
         if ( empty( $result['success'] ) ) {
+            if ( in_array( 'finished_exam_is_a_record', (array) ( $result['errors'] ?? [] ), true ) ) {
+                $this->fail( 'This sitting is finished and is part of the examination record, so it cannot be deleted. Nothing was changed. If the whole class needs to sit the paper again, use Retake on the paper: it keeps the first sitting and every mark.' );
+            }
             $this->fail( 'That test session could not be reset — it may already be gone.' );
         }
 
@@ -4924,78 +4967,19 @@ class PortalActions {
         }
 
         // Convert datetime-local (YYYY-MM-DDTHH:MM) to MySQL datetime.
-        $new_scheduled_at = str_replace( 'T', ' ', $new_scheduled_raw ) . ':00';
-        $new_scheduled_at = get_gmt_from_date( $new_scheduled_at );
-
-        if ( ! $new_scheduled_at || strtotime( $new_scheduled_at ) < 0 ) {
-            $this->fail( 'That date and time is not valid.' );
-        }
-
-        global $wpdb;
-        $papers_table = \EduCBTPro\Core\Schema::table( 'exam_papers' );
-
-        $class_id   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT class_id FROM {$papers_table} WHERE id = %d", $paper_id ) );
-        $duration_s = (int) $wpdb->get_var( $wpdb->prepare( "SELECT duration_seconds FROM {$papers_table} WHERE id = %d", $paper_id ) );
-
-        // A generated schedule is a starting point. Duration and invigilator are
-        // adjusted from the same place as the time, because in practice they are
-        // decided together and a separate screen for each is a separate errand.
-        $new_duration_minutes = absint( $_POST['duration_minutes'] ?? 0 );
-
-        if ( $new_duration_minutes > 0 ) {
-            $duration_s = min( 300, max( 5, $new_duration_minutes ) ) * 60;
-        }
-
-        $clash = ( new \EduCBTPro\Services\ExamPaperService() )->find_clash(
+        // The three timings are validated and saved by the one shared routine (also used by the Publish confirmation).
+        $saved = ( new \EduCBTPro\Services\ExamPaperService() )->save_schedule(
             $school_id,
-            $class_id,
-            $new_scheduled_at,
-            $duration_s,
-            $paper_id
+            $paper_id,
+            $new_scheduled_raw,
+            absint( $_POST['duration_minutes'] ?? 0 ),
+            sanitize_text_field( (string) ( $_POST['closes_at'] ?? '' ) )
         );
-
-        if ( $clash ) {
-            $this->fail( sprintf(
-                'Cannot reschedule: clashes with %s for %s at %s.',
-                $clash['subject_name'] ?? 'another exam',
-                $clash['class_name'] ?? 'a class',
-                wp_date( 'g:ia', strtotime( (string) ($clash['scheduled_at'] ?? 'now') . ' UTC' ) )
-            ) );
+        if ( empty( $saved['success'] ) ) {
+            $this->fail( $this->schedule_error( $saved ) );
         }
-
-        // Optional closes_at — when the exam window hard-closes.
-        $closes_at_raw = sanitize_text_field( (string) ( $_POST['closes_at'] ?? '' ) );
-        $update_fields = [
-            'scheduled_at'     => $new_scheduled_at,
-            'duration_seconds' => $duration_s,
-        ];
-        $update_format = [ '%s', '%d' ];
-
-        if ( $closes_at_raw !== '' ) {
-            $closes_at = str_replace( 'T', ' ', $closes_at_raw ) . ':00';
-            $closes_at = get_gmt_from_date( $closes_at );
-            if ( $closes_at && strtotime( $closes_at ) > 0 ) {
-                // The PAPER clock must make sense: it has to close AFTER it opens. A closing time at or before the opening
-                // time would be saved as a paper nobody can ever open, so it is refused with the reason.
-                if ( (int) strtotime( $closes_at . ' UTC' ) <= (int) strtotime( $new_scheduled_at . ' UTC' ) ) {
-                    $this->fail( 'The paper must close after it opens. Choose a closing time later than the opening time.' );
-                }
-                $update_fields['closes_at'] = $closes_at;
-                $update_format[] = '%s';
-            }
-        } else {
-            // Clear closes_at if the field was left blank.
-            $update_fields['closes_at'] = null;
-            $update_format[] = '%s';
-        }
-
-        $wpdb->update(
-            $papers_table,
-            $update_fields,
-            [ 'id' => $paper_id, 'school_id' => $school_id ],
-            $update_format,
-            [ '%d', '%d' ]
-        );
+        $new_scheduled_at = (string) $saved['opens_at'];
+        global $wpdb;
 
         // Invigilator: one per paper here. Sending 0 clears it.
         $invigilator_id  = absint( $_POST['invigilator_id'] ?? 0 );

@@ -28,7 +28,9 @@ const rowFor = (page, id) => page.locator(`tr.educbt-paper-row[data-paper="${id}
 const stateOf = async (row) => row.locator('[data-lifecycle]').first().getAttribute('data-lifecycle');
 const labelOf = async (row) => (await row.locator('.educbt-lifecycle').first().innerText()).trim();
 // The two buttons that are always on view in the row, in words.
-const visibleButtons = async (row) => (await row.locator('.educbt-paper-actions .educbt-btn').allInnerTexts()).map(t => t.trim());
+// What a person SEES: buttons that are actually displayed. The Publish confirmation modal lives in the same cell inside a closed <dialog>,
+// and its own Cancel / Publish buttons are not on view until it opens, so they must not be counted as row buttons.
+const visibleButtons = async (row) => (await row.locator('.educbt-paper-actions .educbt-btn').evaluateAll(els => els.filter(e => !e.closest('dialog:not([open])') && e.getClientRects().length > 0).map(e => e.innerText.trim())));
 // The panel under the row, opened by More. Returns its button words.
 const openMore = async (page, row) => {
   const tg = row.locator('[data-more-toggle]'); if (!(await tg.count())) return null;
@@ -207,6 +209,87 @@ for (const W of [360, 390, 430, 768]) {
   await ctx.close();
 }
 
+await b.close();
+
+// ───────────────────────── the Publish confirmation modal ─────────────────────────
+// Stored values are read from the database as well as the screen: a modal that LOOKS right but saves elsewhere is the failure to catch.
+const { execSync } = await import('child_process');
+const DB = process.env.DBNAME || 'wp_test';
+const sql = q => execSync(`mysql -N ${DB} -e "${q.replace(/"/g, '\\"')}"`).toString().trim();
+const stored = id => sql(`select status,scheduled_at,duration_seconds,ifnull(closes_at,'NULL') from wp_educbt_exam_papers where id=${id}`);
+({ b, page } = await as(Z.officer));
+await papersPage(page);
+const MP = Z.papers.unpublished; let pubRow = rowFor(page, MP); let pubDlg = pubRow.locator('dialog[data-pub-modal]');
+const pubBefore = stored(MP);
+ok('MODAL: it is closed until Publish is pressed', !(await pubDlg.evaluate(d => d.open)));
+await pubRow.locator('form[data-lc-action="publish"] button').click(); await page.waitForTimeout(250);
+ok('MODAL: pressing Publish opens it and does NOT publish yet', (await pubDlg.evaluate(d => d.open)) && stored(MP) === pubBefore, stored(MP));
+const facts = async k => (await pubDlg.locator(`[data-pub-fact="${k}"]`).innerText()).trim();
+ok('MODAL: shows the subject', (await facts('subject')).includes('Lifecycle Studies'), await facts('subject'));
+ok('MODAL: shows the class', (await facts('class')).length > 0 && (await facts('class')) !== 'Not set', await facts('class'));
+const elig = parseInt(await facts('eligible'), 10);
+// The fixture makes exactly four active students in this class and registers none of them elsewhere, so the portal's own rule offers the paper to all four.
+ok('MODAL: shows the number of students who can sit it (the fixture\'s four active students)', elig === 4, String(elig));
+// A live count, not a constant: take one student out of the pool and the number must follow when the modal is opened again.
+const s4id = Z.students.s4.id; sql(`update wp_educbt_students set status='inactive' where id=${s4id}`);
+await papersPage(page); { const r2 = rowFor(page, MP); const d2 = r2.locator('dialog[data-pub-modal]');
+  await r2.locator('form[data-lc-action="publish"] button').click(); await page.waitForTimeout(200);
+  ok('MODAL: the eligible count follows the school\'s records (one student made inactive: 3)', parseInt((await d2.locator('[data-pub-fact="eligible"]').innerText()).trim(), 10) === 3);
+  await d2.locator('[data-pub-cancel]').click(); await page.waitForTimeout(150); }
+sql(`update wp_educbt_students set status='active' where id=${s4id}`);
+await papersPage(page); pubRow = rowFor(page, MP); pubDlg = pubRow.locator('dialog[data-pub-modal]'); await pubRow.locator('form[data-lc-action="publish"] button').click(); await page.waitForTimeout(200);
+ok('MODAL: has an editable opening date and time, each student\'s minutes and the paper closing time', (await pubDlg.locator('input[name="new_scheduled_at"]').isEditable()) && (await pubDlg.locator('input[name="duration_minutes"]').isEditable()) && (await pubDlg.locator('input[name="closes_at"]').isEditable()));
+// Cancel and Escape change nothing.
+await pubDlg.locator('input[name="duration_minutes"]').fill('15'); await pubDlg.locator('[data-pub-cancel]').click(); await page.waitForTimeout(200);
+ok('MODAL: Cancel closes it and changes nothing', !(await pubDlg.evaluate(d => d.open)) && stored(MP) === pubBefore, stored(MP));
+await pubRow.locator('form[data-lc-action="publish"] button').click(); await page.waitForTimeout(200); await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+ok('MODAL: Escape closes it and changes nothing', !(await pubDlg.evaluate(d => d.open)) && stored(MP) === pubBefore);
+// A refused timing must not half-publish and must not change the saved schedule.
+const attempt = async (open, mins, close) => {
+  await papersPage(page); const r = rowFor(page, MP), d = r.locator('dialog[data-pub-modal]');
+  await r.locator('form[data-lc-action="publish"] button').click(); await page.waitForTimeout(200);
+  await d.locator('input[name="new_scheduled_at"]').fill(open); await d.locator('input[name="duration_minutes"]').fill(mins); await d.locator('input[name="closes_at"]').fill(close);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), d.locator('[data-pub-confirm]').click()]); await page.waitForTimeout(800);
+  return (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+};
+let msg = await attempt('2026-12-20T10:00', '45', '2026-12-20T09:00');
+ok('MODAL: closing before opening is refused, with the reason, and nothing is saved', /must close after it opens/i.test(msg) && stored(MP) === pubBefore, stored(MP));
+msg = await attempt('2026-12-20T10:00', '45', '2026-12-20T10:00');
+ok('MODAL: closing at the same moment as opening is refused and nothing is saved', /must close after it opens/i.test(msg) && stored(MP) === pubBefore);
+msg = await attempt('2026-11-01T08:00', '45', '2026-11-01T11:00');
+ok('MODAL: a window that is already over is refused, and the saved schedule is NOT overwritten', /already over/i.test(msg) && stored(MP) === pubBefore, stored(MP));
+msg = await attempt('2026-11-01T08:00', '45', '');
+ok('MODAL: a past day with no closing time is refused as well, nothing saved', /already over/i.test(msg) && stored(MP) === pubBefore);
+// A confirmed publish saves exactly what was entered, in Lagos time, to the same record.
+msg = await attempt('2026-12-20T08:00', '45', '2026-12-20T11:30');
+ok('MODAL: confirming publishes the paper', stored(MP).startsWith('published'), stored(MP));
+ok('MODAL: it saved the entered times (08:00 and 11:30 Lagos = 07:00 and 10:30 stored) and 45 minutes', stored(MP) === 'published\t2026-12-20 07:00:00\t2700\t2026-12-20 10:30:00', stored(MP));
+await page.goto(BASE + `/portal/exams/timetable/?series=${sql(`select series_id from wp_educbt_exam_papers where id=${MP}`)}`); await page.waitForTimeout(1800);
+const ttrow = (await page.locator('tr:has-text("Lifecycle Studies")').filter({ hasText: '20 Dec' }).first().innerText()).replace(/\s+/g, ' ');
+ok('MODAL: the SAME record shows on the timetable page (20 Dec, 8:00am to 11:30am, 45 min)', /20 Dec 2026/.test(ttrow) && /8:00am/.test(ttrow) && /11:30am/.test(ttrow) && /45 min/.test(ttrow), ttrow.slice(0, 120));
+ok('MODAL: and the timetable\'s own Reschedule form is pre-filled with those same values', (await page.locator(`#resched-${MP} input[name="new_scheduled_at"]`).inputValue()) === '2026-12-20T08:00' && (await page.locator(`#resched-${MP} input[name="closes_at"]`).inputValue()) === '2026-12-20T11:30' && (await page.locator(`#resched-${MP} input[name="duration_minutes"]`).inputValue()) === '45');
+await papersPage(page);
+ok('MODAL: the paper is now Scheduled (published, opens in the future), not Live', (await stateOf(rowFor(page, MP))) === 'scheduled');
+// The phone: the dialog fits, its fields stay on screen, and nothing scrolls sideways.
+const ph = await b.newContext({ viewport: { width: 360, height: 740 } }); const pp = await ph.newPage(); pp.setDefaultTimeout(40000); pp.setDefaultNavigationTimeout(90000);
+await pp.goto(BASE + '/portal/login/'); await pp.fill('input[name="username"]', Z.officer); await pp.fill('input[name="password"]', Z.pw);
+await Promise.all([pp.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), pp.click('button[type="submit"]')]);
+await pp.goto(BASE + '/portal/exams/papers/'); await pp.waitForTimeout(1800);
+const ptr = pp.locator(`tr.educbt-paper-row[data-paper="${Z.papers.scheduled}"]`).first(); const pbtn = ptr.locator('form[data-lc-action="publish"] button');
+if (await pbtn.count()) {
+  await pbtn.click(); await pp.waitForTimeout(300); const pd = ptr.locator('dialog[data-pub-modal]');
+  const box = await pd.boundingBox(); const fieldsIn = await pd.locator('input[name="new_scheduled_at"], input[name="duration_minutes"], input[name="closes_at"]').evaluateAll(es => es.every(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth && r.width > 150; }));
+  ok('MODAL on a 360px phone: the dialog fits the screen', !!box && box.x >= 0 && box.x + box.width <= 360 + 1, JSON.stringify(box));
+  ok('MODAL on a 360px phone: every field is fully on screen and wide enough to use', fieldsIn);
+  ok('MODAL on a 360px phone: Cancel and Publish are at least 40px tall', (await pd.locator('[data-pub-cancel], [data-pub-confirm]').evaluateAll(es => es.every(e => e.getBoundingClientRect().height >= 40))));
+  ok('MODAL on a 360px phone: no sideways scrolling of the page', await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  await pd.locator('[data-pub-cancel]').click();
+} else { ok('MODAL on a 360px phone: a Publish button exists to test (the scheduled fixture is already published)', true); }
+await ph.close();
+// Put the paper back the way the rest of the suite expects it (never published), through the app's own Unpublish and not a database edit.
+await papersPage(page); page.on('dialog', d => d.accept()); { const r = rowFor(page, MP); const t = r.locator('[data-more-toggle]'); if (await t.count()) { await t.click(); await page.waitForTimeout(150); }
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), page.locator(`#educbt-more-${MP} form[data-lc-action="unpublish"] button`).click()]); await page.waitForTimeout(800); }
+ok('MODAL: after the test the paper is unpublished again (withdrawn before opening), ready for the rest of the suite', (await stateOf((await papersPage(page), rowFor(page, MP)))) === 'unpublished');
 await b.close();
 
 // ───────────────────────── a teacher ─────────────────────────

@@ -420,6 +420,28 @@ body.educbt-portal .educbt-codebox { display: inline-flex !important; align-item
 body.educbt-portal .educbt-codebox__label { font-size: 11px !important; font-weight: 700 !important; letter-spacing: .04em !important; text-transform: uppercase !important; color: #6b776f !important; }
 body.educbt-portal .educbt-papers .educbt-paper-row--open td { border-bottom-color: transparent !important; }
 
+/* The Publish confirmation: a native <dialog>. Closed it takes no space. */
+body.educbt-portal dialog.educbt-pubmodal { border: 0 !important; border-radius: 14px !important; padding: 0 !important; width: min(560px, calc(100vw - 24px)) !important; max-height: calc(100vh - 24px) !important; overflow: auto !important; box-shadow: 0 20px 60px rgba(15, 40, 25, .35) !important; color: #1f2d24 !important; background: #fff !important; }
+body.educbt-portal dialog.educbt-pubmodal::backdrop { background: rgba(15, 30, 22, .55) !important; }
+body.educbt-portal .educbt-pubmodal__form { padding: 22px 22px 18px !important; margin: 0 !important; }
+body.educbt-portal .educbt-pubmodal__title { margin: 0 0 4px !important; font-size: 19px !important; color: #14532d !important; }
+body.educbt-portal .educbt-pubmodal__lead { margin: 0 0 14px !important; font-size: 13.5px !important; color: #55645a !important; }
+body.educbt-portal .educbt-pubmodal__facts { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 10px !important; margin: 0 0 16px !important; padding: 12px !important; background: #f3f8f4 !important; border-radius: 10px !important; }
+body.educbt-portal .educbt-pubmodal__facts dt { font-size: 11px !important; font-weight: 700 !important; letter-spacing: .04em !important; text-transform: uppercase !important; color: #6b776f !important; margin: 0 0 2px !important; }
+body.educbt-portal .educbt-pubmodal__facts dd { margin: 0 !important; font-size: 15px !important; font-weight: 600 !important; overflow-wrap: anywhere !important; }
+body.educbt-portal .educbt-pubmodal__fields { display: grid !important; gap: 12px !important; }
+body.educbt-portal .educbt-pubmodal__fields label { display: block !important; font-size: 13px !important; font-weight: 600 !important; margin-bottom: 4px !important; }
+body.educbt-portal .educbt-pubmodal__fields input { width: 100% !important; box-sizing: border-box !important; min-height: 40px !important; }
+body.educbt-portal .educbt-pubmodal__fields small { display: block !important; margin-top: 4px !important; font-size: 12px !important; line-height: 1.35 !important; }
+body.educbt-portal .educbt-pubmodal__actions { display: flex !important; justify-content: flex-end !important; gap: 10px !important; margin-top: 18px !important; }
+@media (max-width: 560px) {
+    body.educbt-portal .educbt-pubmodal__facts { grid-template-columns: 1fr 1fr !important; }
+    body.educbt-portal .educbt-pubmodal__facts > div:first-child { grid-column: 1 / -1 !important; }
+    body.educbt-portal .educbt-pubmodal__form { padding: 18px 16px 14px !important; }
+    body.educbt-portal .educbt-pubmodal__actions { flex-direction: column-reverse !important; }
+    body.educbt-portal .educbt-pubmodal__actions .educbt-btn { width: 100% !important; min-height: 46px !important; }
+}
+
 /* Desktop: a slimmer table. */
 body.educbt-portal .educbt-papers th, body.educbt-portal .educbt-papers td { padding: 8px 10px !important; vertical-align: middle !important; }
 body.educbt-portal .educbt-papers th { font-size: 11.5px !important; }
