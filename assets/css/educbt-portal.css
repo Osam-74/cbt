@@ -386,18 +386,39 @@ body.educbt-portal .educbt-paper-meta { display: block !important; font-size: 11
 
 /* Hover / keyboard-focus tooltip for icon buttons: says what the icon does, in a sentence. Appears at once (the browser's own title tooltip is slow
    and never shows on touch screens). Text comes from data-tip; title stays as the fallback for assistive tools. */
-body.educbt-portal .educbt-ibtn[data-tip] { position: relative !important; }
-body.educbt-portal .educbt-ibtn[data-tip]::after { content: attr(data-tip); position: absolute !important; bottom: calc(100% + 8px) !important; right: 0 !important; left: auto !important; margin-right: var(--tip-shift, 0px) !important; width: max-content !important; max-width: 240px !important; padding: 7px 10px !important; border-radius: 8px !important; background: #14301f !important; color: #fff !important; font-size: 12px !important; font-weight: 500 !important; line-height: 1.35 !important; letter-spacing: 0 !important; text-transform: none !important; text-align: left !important; white-space: normal !important; box-shadow: 0 6px 18px rgba(0,0,0,.22) !important; opacity: 0 !important; visibility: hidden !important; transform: translateY(3px) !important; transition: opacity .12s, transform .12s, visibility .12s !important; pointer-events: none !important; z-index: 60 !important; }
-body.educbt-portal .educbt-ibtn[data-tip]::before { content: "" !important; position: absolute !important; bottom: calc(100% + 3px) !important; right: 11px !important; margin-right: 0 !important; border: 5px solid transparent !important; border-top-color: #14301f !important; border-bottom: 0 !important; opacity: 0 !important; visibility: hidden !important; transition: opacity .12s !important; pointer-events: none !important; z-index: 61 !important; }
-body.educbt-portal .educbt-ibtn[data-tip]:hover::after, body.educbt-portal .educbt-ibtn[data-tip]:focus-visible::after { opacity: 1 !important; visibility: visible !important; transform: translateY(0) !important; }
-body.educbt-portal .educbt-ibtn[data-tip]:hover::before, body.educbt-portal .educbt-ibtn[data-tip]:focus-visible::before { opacity: 1 !important; visibility: visible !important; }
+body.educbt-portal .educbt-btn[data-tip] { position: relative !important; }
+body.educbt-portal .educbt-btn[data-tip]::after { content: attr(data-tip); position: absolute !important; bottom: calc(100% + 8px) !important; right: 0 !important; left: auto !important; margin-right: var(--tip-shift, 0px) !important; width: max-content !important; max-width: 240px !important; padding: 7px 10px !important; border-radius: 8px !important; background: #14301f !important; color: #fff !important; font-size: 12px !important; font-weight: 500 !important; line-height: 1.35 !important; letter-spacing: 0 !important; text-transform: none !important; text-align: left !important; white-space: normal !important; box-shadow: 0 6px 18px rgba(0,0,0,.22) !important; opacity: 0 !important; visibility: hidden !important; transform: translateY(3px) !important; transition: opacity .12s, transform .12s, visibility .12s !important; pointer-events: none !important; z-index: 60 !important; }
+body.educbt-portal .educbt-btn[data-tip]::before { content: "" !important; position: absolute !important; bottom: calc(100% + 3px) !important; right: 11px !important; margin-right: 0 !important; border: 5px solid transparent !important; border-top-color: #14301f !important; border-bottom: 0 !important; opacity: 0 !important; visibility: hidden !important; transition: opacity .12s !important; pointer-events: none !important; z-index: 61 !important; }
+body.educbt-portal .educbt-btn[data-tip]:hover::after, body.educbt-portal .educbt-btn[data-tip]:focus-visible::after { opacity: 1 !important; visibility: visible !important; transform: translateY(0) !important; }
+body.educbt-portal .educbt-btn[data-tip]:hover::before, body.educbt-portal .educbt-btn[data-tip]:focus-visible::before { opacity: 1 !important; visibility: visible !important; }
 /* The tooltip must not be clipped by the table, the card or a row. */
 body.educbt-portal .educbt-papers-wrap, body.educbt-portal .educbt-papers, body.educbt-portal .educbt-papers tbody, body.educbt-portal .educbt-papers tr, body.educbt-portal .educbt-papers td { overflow: visible !important; }
 body.educbt-portal .educbt-card:has(.educbt-papers) { overflow: visible !important; }
 /* Touch screens have no hover: the label is shown for a moment while the button is pressed. */
-@media (hover: none) { body.educbt-portal .educbt-ibtn[data-tip]:active::after, body.educbt-portal .educbt-ibtn[data-tip]:active::before { opacity: 1 !important; visibility: visible !important; } }
-@media (max-width: 860px) { body.educbt-portal .educbt-ibtn[data-tip]::after { max-width: min(220px, calc(100vw - 24px)) !important; } }
-@media (prefers-reduced-motion: reduce) { body.educbt-portal .educbt-ibtn[data-tip]::after { transition: none !important; transform: none !important; } }
+@media (hover: none) { body.educbt-portal .educbt-btn[data-tip]:active::after, body.educbt-portal .educbt-btn[data-tip]:active::before { opacity: 1 !important; visibility: visible !important; } }
+@media (max-width: 860px) { body.educbt-portal .educbt-btn[data-tip]::after { max-width: min(220px, calc(100vw - 24px)) !important; } }
+@media (prefers-reduced-motion: reduce) { body.educbt-portal .educbt-btn[data-tip]::after { transition: none !important; transform: none !important; } }
+
+/* Text buttons, two per row: the main one (solid) and "More" (outlined). Plain words, for people who are not technical. */
+body.educbt-portal .educbt-btn--sm { display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 6px !important; white-space: nowrap !important; cursor: pointer !important; text-decoration: none !important; line-height: 1.2 !important; min-height: 34px !important; padding: 6px 14px !important; }
+body.educbt-portal .educbt-btn--more, body.educbt-portal .educbt-more-toggle { background: #fff !important; color: #14532d !important; border: 1px solid #c9d6cd !important; }
+body.educbt-portal .educbt-btn--more:hover, body.educbt-portal .educbt-more-toggle:hover, body.educbt-portal .educbt-btn--more:focus-visible, body.educbt-portal .educbt-more-toggle:focus-visible { background: #ecf5ee !important; border-color: #7c9473 !important; }
+body.educbt-portal .educbt-btn--more:focus-visible, body.educbt-portal .educbt-more-toggle:focus-visible { outline: 2px solid #14532d !important; outline-offset: 2px !important; }
+body.educbt-portal .educbt-btn--warn { color: #b45309 !important; border-color: #fcd34d !important; }
+body.educbt-portal .educbt-btn--warn:hover, body.educbt-portal .educbt-btn--warn:focus-visible { background: #fffbeb !important; border-color: #f59e0b !important; }
+body.educbt-portal .educbt-btn--danger { color: #b91c1c !important; border-color: #f3c9c9 !important; }
+body.educbt-portal .educbt-btn--danger:hover, body.educbt-portal .educbt-btn--danger:focus-visible { background: #fef2f2 !important; border-color: #ef4444 !important; }
+body.educbt-portal .educbt-more-caret { width: 7px !important; height: 7px !important; border-right: 2px solid currentColor !important; border-bottom: 2px solid currentColor !important; transform: rotate(45deg) translateY(-2px) !important; transition: transform .15s !important; display: inline-block !important; }
+body.educbt-portal .educbt-more-toggle.is-open .educbt-more-caret { transform: rotate(-135deg) translateY(-1px) !important; }
+
+/* The "More" panel: its own row directly under the paper, so opening it pushes the rows below it down. */
+body.educbt-portal .educbt-more-row[hidden] { display: none !important; }
+body.educbt-portal .educbt-papers .educbt-more-row td { padding: 0 !important; background: #f6f9f7 !important; border-bottom: 1px solid #e2e8e4 !important; }
+body.educbt-portal .educbt-papers .educbt-more-row:hover { background: transparent !important; }
+body.educbt-portal .educbt-more-panel { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px !important; padding: 10px 14px !important; }
+body.educbt-portal .educbt-codebox { display: inline-flex !important; align-items: center !important; gap: 8px !important; margin-left: auto !important; padding-left: 14px !important; border-left: 1px solid #d5dfd8 !important; }
+body.educbt-portal .educbt-codebox__label { font-size: 11px !important; font-weight: 700 !important; letter-spacing: .04em !important; text-transform: uppercase !important; color: #6b776f !important; }
+body.educbt-portal .educbt-papers .educbt-paper-row--open td { border-bottom-color: transparent !important; }
 
 /* Desktop: a slimmer table. */
 body.educbt-portal .educbt-papers th, body.educbt-portal .educbt-papers td { padding: 8px 10px !important; vertical-align: middle !important; }
@@ -413,8 +434,18 @@ body.educbt-portal .educbt-papers .educbt-lifecycle { padding: 2px 9px !importan
     body.educbt-portal .educbt-cards, body.educbt-portal .educbt-cards tbody, body.educbt-portal .educbt-cards tr, body.educbt-portal .educbt-cards td { display: block !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; }
     body.educbt-portal .educbt-cards { border: 0 !important; border-radius: 0 !important; background: transparent !important; }
     body.educbt-portal .educbt-cards thead { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; }
-    body.educbt-portal .educbt-cards tbody tr { border: 1px solid #dfe7e1 !important; border-radius: 12px !important; background: #fff !important; margin: 0 0 10px !important; padding: 10px 12px !important; box-shadow: 0 1px 2px rgba(20,83,45,.05) !important; }
+    body.educbt-portal .educbt-cards tbody tr:not(.educbt-more-row) { border: 1px solid #dfe7e1 !important; border-radius: 12px !important; background: #fff !important; margin: 0 0 10px !important; padding: 10px 12px !important; box-shadow: 0 1px 2px rgba(20,83,45,.05) !important; }
     body.educbt-portal .educbt-cards tbody tr:hover { background: #fff !important; }
+    /* A paper's card and its More panel are ONE card: opening the panel removes the card's bottom edge and the panel closes it. */
+    body.educbt-portal .educbt-cards .educbt-more-row[hidden] { display: none !important; }
+    body.educbt-portal .educbt-cards tbody tr.educbt-paper-row--open { margin-bottom: 0 !important; border-bottom-left-radius: 0 !important; border-bottom-right-radius: 0 !important; border-bottom-color: transparent !important; }
+    body.educbt-portal .educbt-cards tbody tr.educbt-more-row:not([hidden]) { display: block !important; border: 1px solid #dfe7e1 !important; border-top: 0 !important; border-radius: 0 0 12px 12px !important; background: #f6f9f7 !important; margin: 0 0 10px !important; padding: 0 !important; }
+    body.educbt-portal .educbt-cards td.educbt-more-cell { display: block !important; padding: 0 !important; background: transparent !important; text-align: left !important; }
+    body.educbt-portal .educbt-cards td.educbt-more-cell::before { content: none !important; display: none !important; }
+    body.educbt-portal .educbt-more-panel { padding: 10px 12px 12px !important; gap: 8px !important; }
+    body.educbt-portal .educbt-more-panel > .educbt-actions__form, body.educbt-portal .educbt-more-panel > .educbt-btn { flex: 1 1 calc(50% - 8px) !important; }
+    body.educbt-portal .educbt-more-panel .educbt-actions__form .educbt-btn, body.educbt-portal .educbt-more-panel > .educbt-btn { width: 100% !important; }
+    body.educbt-portal .educbt-codebox { flex: 1 1 100% !important; margin-left: 0 !important; padding: 8px 0 0 !important; border-left: 0 !important; border-top: 1px solid #d5dfd8 !important; justify-content: space-between !important; }
     /* The older table rule sets nowrap on every cell and its children; in a card, text must wrap. */
     body.educbt-portal .educbt-cards td, body.educbt-portal .educbt-cards td * { white-space: normal !important; min-width: 0 !important; overflow-wrap: anywhere !important; }
     body.educbt-portal .educbt-cards td .educbt-lifecycle, body.educbt-portal .educbt-cards td code, body.educbt-portal .educbt-cards td .educbt-pill { white-space: nowrap !important; overflow-wrap: normal !important; }
@@ -431,7 +462,11 @@ body.educbt-portal .educbt-papers .educbt-lifecycle { padding: 2px 9px !importan
     body.educbt-portal .educbt-cards .educbt-actions { justify-content: flex-start !important; gap: 8px !important; }
     body.educbt-portal .educbt-cards .educbt-ibtn { width: 40px !important; height: 40px !important; }
     body.educbt-portal .educbt-cards .educbt-ibtn svg { width: 19px !important; height: 19px !important; }
-    body.educbt-portal .educbt-cards .educbt-btn, body.educbt-portal .educbt-cards .educbt-btn--sm { min-height: 40px !important; padding: 8px 16px !important; font-size: 13.5px !important; display: inline-flex !important; align-items: center !important; }
+    body.educbt-portal .educbt-cards .educbt-actions { width: 100% !important; }
+    body.educbt-portal .educbt-cards .educbt-actions > .educbt-btn, body.educbt-portal .educbt-cards .educbt-actions > .educbt-actions__form { flex: 1 1 0 !important; }
+    body.educbt-portal .educbt-cards .educbt-actions > .educbt-actions__form .educbt-btn { width: 100% !important; }
+    body.educbt-portal .educbt-cards .educbt-more-panel .educbt-btn--sm { min-height: 44px !important; }
+    body.educbt-portal .educbt-cards .educbt-btn, body.educbt-portal .educbt-cards .educbt-btn--sm { min-height: 44px !important; padding: 8px 16px !important; font-size: 13.5px !important; display: inline-flex !important; align-items: center !important; }
 }
 
 /* ---------- Lists (activity log) ---------- */

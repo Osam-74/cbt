@@ -179,6 +179,40 @@ class PaperLifecycleService {
     }
 
     /**
+     * The ONE main button for a paper, and the rest (shown under "More").
+     *
+     * People who are not technical should see a single obvious next step. Which one it is follows what the office usually needs
+     * the moment they look at a paper in that state:
+     *
+     *   Unpublished  Publish         the step that moves it forward (Compose/Recompose is the fallback if the person cannot publish)
+     *   Scheduled    View details    it is simply waiting; Reschedule and Unpublish are consequential, so they sit under More
+     *   Live         View progress   "who is writing right now?"; Unpublish stays under More so it cannot be hit by accident
+     *   Closed       View attempts   the results are why anyone opens a finished paper
+     *
+     * If the person is not allowed the preferred action, the first action they ARE allowed becomes the main one, so every row has
+     * a main button whenever it has any action at all. The two lists together are exactly actions(): nothing is added or hidden.
+     *
+     * @param array<int,string> $actions the result of actions()
+     * @return array{primary:?string,more:array<int,string>}
+     */
+    public function split_actions( array $paper, array $actions ): array {
+        if ( ! $actions ) {
+            return [ 'primary' => null, 'more' => [] ];
+        }
+
+        $prefer = [
+            ExamClock::STATE_UNPUBLISHED => self::ACTION_PUBLISH,
+            ExamClock::STATE_SCHEDULED   => self::ACTION_VIEW,
+            ExamClock::STATE_LIVE        => self::ACTION_PROGRESS,
+            ExamClock::STATE_CLOSED      => self::ACTION_ATTEMPTS,
+        ][ $this->state( $paper ) ] ?? null;
+
+        $primary = ( $prefer !== null && in_array( $prefer, $actions, true ) ) ? $prefer : $actions[0];
+
+        return [ 'primary' => $primary, 'more' => array_values( array_diff( $actions, [ $primary ] ) ) ];
+    }
+
+    /**
      * What unpublishing this paper would do, for the confirmation shown BEFORE anything changes.
      *
      * @return array{state:string,live:bool,active:int,needs_confirmation:bool,message:string}

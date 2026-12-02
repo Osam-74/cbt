@@ -187,6 +187,54 @@ $wr = $paper( 13 * $H, 19 * $H, 'draft', [ 'delivery_mode' => 'written' ] );
 $ok( '3. a written paper is not offered Compose (it has no question pool)', ! $has( $acts( $wr, $eo ), L::ACTION_RECOMPOSE ) && $has( $acts( $wr, $eo ), L::ACTION_PUBLISH ) );
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// 4b. TWO VISIBLE BUTTONS: ONE MAIN ACTION AND "MORE"
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+$split = static function ( int $p, string $role, int $attempts = 0 ) use ( $acts ) {
+    $row = (array) $GLOBALS['wpdb']->get_row( 'SELECT * FROM ' . $GLOBALS['wpdb']->prefix . "educbt_exam_papers WHERE id = $p", ARRAY_A );
+    $a   = $acts( $p, $role, $attempts );
+    return [ ( new L() )->split_actions( $row, $a ), $a ];
+};
+[ $sp, $all ] = $split( $composed, $eo );
+$ok( '4b. Unpublished: the main button is Publish', $sp['primary'] === L::ACTION_PUBLISH, json_encode( $sp ) );
+$ok( '4b. Unpublished: Compose/Recompose and Delete are under More', $has( $sp['more'], L::ACTION_RECOMPOSE ) && $has( $sp['more'], L::ACTION_DELETE ) && ! $has( $sp['more'], L::ACTION_PUBLISH ), json_encode( $sp ) );
+[ $sp ] = $split( $sched, $eo );
+$ok( '4b. Scheduled: the main button is View details (the safe one); Reschedule and Unpublish are under More', $sp['primary'] === L::ACTION_VIEW && $has( $sp['more'], L::ACTION_RESCHEDULE ) && $has( $sp['more'], L::ACTION_UNPUBLISH ), json_encode( $sp ) );
+[ $sp ] = $split( $live, $eo, 2 );
+$ok( '4b. Live: the main button is View progress; Unpublish is NOT main (it cannot be hit by accident)', $sp['primary'] === L::ACTION_PROGRESS && $has( $sp['more'], L::ACTION_UNPUBLISH ) && $sp['primary'] !== L::ACTION_UNPUBLISH, json_encode( $sp ) );
+[ $sp ] = $split( $closed_s, $eo, 3 );
+$ok( '4b. Closed: the main button is View attempts; View details is under More', $sp['primary'] === L::ACTION_ATTEMPTS && $has( $sp['more'], L::ACTION_VIEW ), json_encode( $sp ) );
+// the two lists are exactly the action set: nothing is added, nothing is lost, nothing is repeated
+$exact = true; $why = '';
+foreach ( [ $composed, $sched, $live, $closed_s, $closed_p, $withdrawn, $legacy ] as $pp ) {
+    foreach ( [ $eo, 'educbt_teacher', 'educbt_vice_principal', 'educbt_student', 'educbt_guardian' ] as $r ) {
+        [ $sp, $all ] = $split( $pp, $r, 2 );
+        $merged = array_merge( $sp['primary'] === null ? [] : [ $sp['primary'] ], $sp['more'] );
+        $a1 = $all; sort( $a1 ); $a2 = $merged; sort( $a2 );
+        if ( $a1 !== $a2 || count( $merged ) !== count( array_unique( $merged ) ) ) { $exact = false; $why .= " $pp/$r"; }
+    }
+}
+$ok( '4b. main + More is always exactly the permitted actions (nothing hidden, added or repeated), every state and role', $exact, $why );
+// permission fallbacks: the main button is always one the person may actually use
+[ $sp ] = $split( $live, 'educbt_teacher', 2 );
+$ok( '4b. a teacher on a Live paper (no invigilate right): the main button is View details, never a management action', $sp['primary'] === L::ACTION_VIEW && ! $has( $sp['more'], L::ACTION_UNPUBLISH ), json_encode( $sp ) );
+[ $sp ] = $split( $closed_s, 'educbt_teacher', 3 );
+$ok( '4b. a teacher on a Closed paper: View attempts is main, no Retake anywhere', $sp['primary'] === L::ACTION_ATTEMPTS && ! $has( $sp['more'], L::ACTION_RETAKE ), json_encode( $sp ) );
+[ $sp ] = $split( $composed, 'educbt_teacher' );
+$ok( '4b. a teacher on an Unpublished paper has no buttons at all: no main, no More', $sp['primary'] === null && $sp['more'] === [], json_encode( $sp ) );
+foreach ( [ 'educbt_student', 'educbt_guardian' ] as $r ) {
+    [ $sp ] = $split( $sched, $r );
+    $ok( "4b. $r never gets a management action as the main button", ! in_array( $sp['primary'], [ L::ACTION_PUBLISH, L::ACTION_UNPUBLISH, L::ACTION_RESCHEDULE, L::ACTION_DELETE, L::ACTION_RECOMPOSE, L::ACTION_RETAKE ], true ), json_encode( $sp ) );
+}
+[ $sp ] = $split( $composed, $eo );
+$only_unpub = ( new L() )->split_actions( $row( $composed ), [ L::ACTION_DELETE ] );
+$ok( '4b. if the preferred action is not permitted, the first permitted one becomes main', $only_unpub['primary'] === L::ACTION_DELETE && $only_unpub['more'] === [] );
+$ok( '4b. a paper with no permitted action has no main button', ( new L() )->split_actions( $row( $composed ), [] ) === [ 'primary' => null, 'more' => [] ] );
+// the main button is NOT the same thing as the dangerous one in any state, for a manager
+$danger_main = false;
+foreach ( [ $composed, $sched, $live, $closed_s ] as $pp ) { [ $sp ] = $split( $pp, $eo, 2 ); if ( in_array( $sp['primary'], [ L::ACTION_UNPUBLISH, L::ACTION_DELETE ], true ) ) { $danger_main = true; } }
+$ok( '4b. in no state is Unpublish or Delete the main button', ! $danger_main );
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // 5. MANUAL UNPUBLISH OF A SCHEDULED PAPER
 // ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 $sc = $paper( 13 * $H, 19 * $H, 'published' );

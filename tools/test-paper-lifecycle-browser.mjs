@@ -23,55 +23,89 @@ async function as(login) {
   return { b, page };
 }
 const papersPage = async (page) => { await page.goto(BASE + '/portal/exams/papers/'); await page.waitForTimeout(2000); };
-// the row for one fixture paper, found by its distinguishing text in the Venue-free columns: we locate by form paper_id
-// The words a sighted person can read in an element: the screen-reader-only text (which is clipped to nothing) is left out.
-const seenText_ = (e) => { const c = e.cloneNode(true); c.querySelectorAll('.educbt-sr').forEach(n => n.remove()); return (c.textContent || '').trim(); };
-const seenText = (e) => { const c = e.cloneNode(true); c.querySelectorAll('.educbt-sr').forEach(n => n.remove()); return (c.textContent || '').trim(); };
-const rowFor = (page, paperId) => page.locator(`tr:has(input[name="paper_id"][value="${paperId}"]), tr:has(a[href*="paper=${paperId}"])`).first();
+// A paper's row, found by the paper id the row carries.
+const rowFor = (page, id) => page.locator(`tr.educbt-paper-row[data-paper="${id}"]`).first();
 const stateOf = async (row) => row.locator('[data-lifecycle]').first().getAttribute('data-lifecycle');
-const actionsOf = async (row) => row.locator('[data-lc-action]').evaluateAll(els => els.map(e => e.getAttribute('data-lc-action')));
 const labelOf = async (row) => (await row.locator('.educbt-lifecycle').first().innerText()).trim();
+// The two buttons that are always on view in the row, in words.
+const visibleButtons = async (row) => (await row.locator('.educbt-paper-actions .educbt-btn').allInnerTexts()).map(t => t.trim());
+// The panel under the row, opened by More. Returns its button words.
+const openMore = async (page, row) => {
+  const tg = row.locator('[data-more-toggle]'); if (!(await tg.count())) return null;
+  const id = await tg.getAttribute('data-more-toggle'); if ((await tg.getAttribute('aria-expanded')) !== 'true') { await tg.scrollIntoViewIfNeeded(); await tg.click(); await page.waitForTimeout(150); }
+  return page.locator('#' + id);
+};
+const moreButtons = async (page, row) => { const pn = await openMore(page, row); return pn ? (await pn.locator('.educbt-btn').allInnerTexts()).map(t => t.trim()) : []; };
 
 // ───────────────────────── the exam officer ─────────────────────────
 let { b, page } = await as(Z.officer);
 await papersPage(page);
 const P = Z.papers;
+// state, badge word, the MAIN button, and what is under More (access-code button excluded: it is checked on its own)
 const expect = {
-  unpublished: ['unpublished', 'Unpublished', ['recompose', 'publish', 'delete']],
-  scheduled:   ['scheduled', 'Scheduled', ['view_details', 'reschedule', 'unpublish']],
-  live0:       ['live', 'Live', ['view_details', 'view_progress', 'unpublish']],
-  live2:       ['live', 'Live', ['view_details', 'view_progress', 'unpublish']],
-  closed:      ['closed', 'Closed', null],            // View details, View attempts (+ Retake when the retake rule allows)
-  closed_pub:  ['closed', 'Closed', null],
+  unpublished: ['unpublished', 'Unpublished', 'Publish',       ['Recompose', 'Delete']],
+  scheduled:   ['scheduled',   'Scheduled',   'View details',  ['Reschedule', 'Unpublish']],
+  live0:       ['live',        'Live',        'View progress', ['View details', 'Unpublish']],
+  live2:       ['live',        'Live',        'View progress', ['View details', 'Unpublish']],
+  closed:      ['closed',      'Closed',      'View attempts', ['View details']],
+  closed_pub:  ['closed',      'Closed',      'View attempts', ['View details']],
 };
-for (const [k, [st, word, btns]] of Object.entries(expect)) {
+for (const [k, [st, word, main, more]] of Object.entries(expect)) {
   const row = rowFor(page, P[k]);
-  const found = await row.count();
-  ok(`OFFICER ${k}: the row is on the page`, found > 0);
-  if (!found) continue;
+  ok(`OFFICER ${k}: the row is on the page`, (await row.count()) > 0);
+  if (!(await row.count())) continue;
   ok(`OFFICER ${k}: the badge reads "${word}" in words`, (await labelOf(row)) === word, await labelOf(row));
   ok(`OFFICER ${k}: derived state is ${st}`, (await stateOf(row)) === st, await stateOf(row));
-  const a = await actionsOf(row);
-  if (btns) ok(`OFFICER ${k}: only these buttons: ${btns.join(', ')}`, JSON.stringify(a) === JSON.stringify(btns), JSON.stringify(a));
-  else ok(`OFFICER ${k}: View details and View attempts, and NO Unpublish/Publish`, a.includes('view_details') && a.includes('view_attempts') && !a.includes('unpublish') && !a.includes('publish'), JSON.stringify(a));
+  const vis = await visibleButtons(row);
+  ok(`OFFICER ${k}: exactly two buttons on view: "${main}" and "More"`, JSON.stringify(vis) === JSON.stringify([main, 'More']), JSON.stringify(vis));
+  const pn = await openMore(page, row);
+  const mb = (await moreButtons(page, row)).filter(t => t !== 'New code' && t !== 'Generate code');
+  const expected = more.concat(st === 'closed' ? (mb.includes('Retake') ? ['Retake'] : []) : []);
+  ok(`OFFICER ${k}: under More: ${expected.join(', ')}`, JSON.stringify([...mb].sort()) === JSON.stringify([...expected].sort()), JSON.stringify(mb));
 }
 ok('OFFICER: a Closed paper is NOT labelled Unpublished', (await labelOf(rowFor(page, P.closed))) !== 'Unpublished' && (await labelOf(rowFor(page, P.closed_pub))) !== 'Unpublished');
+ok('OFFICER: a Closed paper offers no Unpublish, Publish or Republish anywhere', !(await moreButtons(page, rowFor(page, P.closed))).concat(await visibleButtons(rowFor(page, P.closed))).some(t => /Unpublish|^Publish$|Republish/.test(t)));
 ok('OFFICER: the live paper shows how many are writing (2)', ((await rowFor(page, P.live2).innerText()).match(/2 writing/) || []).length === 1);
 ok('OFFICER: the live paper with nobody writing shows no count', !/writing/.test(await rowFor(page, P.live0).innerText()));
-{ // Reschedule exists only on a Scheduled paper, so it is checked here, before that paper is unpublished further down.
-  const rs = rowFor(page, P.scheduled).locator('[data-lc-action="reschedule"]');
-  ok('ICONS: Reschedule is an icon button (no visible words, has a name and a tooltip)', (await rs.count()) === 1 && (await rs.evaluate(seenText_)) === '' && !!(await rs.getAttribute('aria-label')) && !!(await rs.getAttribute('data-tip')), await rs.count() ? await rs.getAttribute('title') : 'none');
-}
 ok('OFFICER: the old bare "Republish" button is gone', (await page.locator('button:has-text("Republish")').count()) === 0);
+ok('OFFICER: no icon-only buttons are left in the paper rows (all are words)', (await page.locator('.educbt-papers .educbt-ibtn').count()) === 0);
+ok('OFFICER: the visible buttons are words, not pictures', (await page.locator('.educbt-papers .educbt-paper-actions .educbt-btn').evaluateAll(es => es.every(e => e.innerText.trim().length > 2))));
+
+// ── More: closed by default, opens under the row, pushes the rows below down, closes again
+{
+  await papersPage(page);
+  const row = rowFor(page, P.scheduled), tg = row.locator('[data-more-toggle]'); const id = await tg.getAttribute('data-more-toggle');
+  const panel = page.locator('#' + id); const next = row.locator('xpath=following-sibling::tr[2]');
+  ok('MORE: every panel is closed when the page loads (none is actually displayed)', (await page.locator('tr.educbt-more-row').evaluateAll(es => es.filter(e => getComputedStyle(e).display !== 'none').length)) === 0);
+  ok('MORE: the toggle says it is collapsed', (await tg.getAttribute('aria-expanded')) === 'false');
+  const y0 = (await next.boundingBox()).y; await tg.scrollIntoViewIfNeeded(); const y0b = (await next.boundingBox()).y;
+  await tg.click(); await page.waitForTimeout(200);
+  const y1 = (await next.boundingBox()).y, ph = (await panel.boundingBox()).height;
+  ok('MORE: opening it shows the panel and says it is expanded', (await panel.isVisible()) && (await tg.getAttribute('aria-expanded')) === 'true');
+  ok('MORE: opening it pushes the next row down by the panel height', Math.abs((y1 - y0b) - ph) <= 2 && ph > 20, `${y1 - y0b} vs ${ph}`);
+  ok('MORE: the panel sits directly under its own paper', Math.abs((await row.boundingBox()).y + (await row.boundingBox()).height - (await panel.boundingBox()).y) <= 14);
+  await tg.click(); await page.waitForTimeout(200);
+  ok('MORE: closing it puts everything back', !(await panel.isVisible()) && Math.abs((await next.boundingBox()).y - y0b) <= 1);
+  await tg.focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(150);
+  ok('MORE: it also opens from the keyboard (Enter)', await panel.isVisible());
+  // (it is open now, from the keyboard test above)
+  const cb = panel.locator('.educbt-codebox');
+  ok('MORE: the panel is open for this check', await panel.isVisible(), 'panel hidden');
+  ok('MORE: the panel holds an Access code box', (await cb.count()) === 1, 'codeboxes: ' + (await cb.count()));
+  ok('MORE: the box is labelled "Access code"', (await cb.count()) === 1 && /Access code/i.test(await cb.innerText()), (await cb.count()) ? await cb.innerText() : 'none');
+  ok('MORE: it has a New code / Generate code button', (await panel.locator('[data-code-action="regenerate"]').count()) === 1, 'buttons: ' + (await panel.locator('[data-code-action="regenerate"]').count()));
+  await page.keyboard.press('Enter'); await page.waitForTimeout(100);
+  ok('MORE: pressing Enter again closes it', !(await panel.isVisible()));
+}
 
 // "View attempts" goes to exactly that paper
-const va = rowFor(page, P.closed).locator('[data-lc-action="view_attempts"]');
-ok('OFFICER: View attempts links to that exact paper', ((await va.getAttribute('href')) || '').includes('paper=' + P.closed), await va.getAttribute('href'));
+ok('OFFICER: View attempts links to that exact paper', ((await rowFor(page, P.closed).locator('[data-lc-action="view_attempts"]').getAttribute('href')) || '').includes('paper=' + P.closed));
 
-// ── unpublish a LIVE paper: the dialog, cancel, then accept
+// ── unpublish a LIVE paper from under More: the dialog, cancel, then accept
 let dlg = null;
 page.on('dialog', async d => { dlg = { type: d.type(), msg: d.message() }; await d.dismiss(); });     // first: CANCEL
-await rowFor(page, P.live2).locator('[data-lc-action="unpublish"] button').click(); await page.waitForTimeout(1200);
+await papersPage(page); await openMore(page, rowFor(page, P.live2));
+await rowFor(page, P.live2).locator('xpath=following-sibling::tr[1]').locator('[data-lc-action="unpublish"] button').click(); await page.waitForTimeout(1200);
 ok('LIVE UNPUBLISH: a confirmation dialog appears', dlg && dlg.type === 'confirm', JSON.stringify(dlg));
 ok('LIVE UNPUBLISH: it says the paper is LIVE', dlg && /LIVE/.test(dlg.msg), dlg && dlg.msg);
 ok('LIVE UNPUBLISH: it says students are writing, with the number (2)', dlg && /2 students are writing/.test(dlg.msg), dlg && dlg.msg);
@@ -80,82 +114,61 @@ await papersPage(page);
 ok('LIVE UNPUBLISH: cancelling changes nothing (still Live)', (await stateOf(rowFor(page, P.live2))) === 'live');
 page.removeAllListeners('dialog');
 page.on('dialog', async d => { dlg = { type: d.type(), msg: d.message() }; await d.accept(); });      // now: CONFIRM
-await Promise.all([page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), rowFor(page, P.live2).locator('[data-lc-action="unpublish"] button').click()]);
+await openMore(page, rowFor(page, P.live2));
+await Promise.all([page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), rowFor(page, P.live2).locator('xpath=following-sibling::tr[1]').locator('[data-lc-action="unpublish"] button').click()]);
 await page.waitForTimeout(1500);
 const flash = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
 ok('LIVE UNPUBLISH: the result page says it was unpublished', /Paper unpublished/.test(flash), flash.slice(0, 200));
 ok('LIVE UNPUBLISH: ...and that 2 sittings were submitted and nothing was deleted', /2 sittings were submitted/.test(flash) && /Nothing was deleted/.test(flash), flash.slice(0, 300));
 await papersPage(page);
 ok('LIVE UNPUBLISH: the paper is now Unpublished', (await stateOf(rowFor(page, P.live2))) === 'unpublished');
-ok('LIVE UNPUBLISH: ...and now offers Publish, not Unpublish', (await actionsOf(rowFor(page, P.live2))).includes('publish') && !(await actionsOf(rowFor(page, P.live2))).includes('unpublish'));
+ok('LIVE UNPUBLISH: ...its main button is now Publish', JSON.stringify(await visibleButtons(rowFor(page, P.live2))) === JSON.stringify(['Publish', 'More']));
 
 // ── unpublish a SCHEDULED paper
 dlg = null; page.removeAllListeners('dialog'); page.on('dialog', async d => { dlg = { msg: d.message() }; await d.accept(); });
-await Promise.all([page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), rowFor(page, P.scheduled).locator('[data-lc-action="unpublish"] button').click()]);
+await openMore(page, rowFor(page, P.scheduled));
+await Promise.all([page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), rowFor(page, P.scheduled).locator('xpath=following-sibling::tr[1]').locator('[data-lc-action="unpublish"] button').click()]);
 await papersPage(page);
 ok('SCHEDULED UNPUBLISH: the dialog does NOT claim anyone is writing', dlg && !/writing/.test(dlg.msg) && /no longer see it/.test(dlg.msg), dlg && dlg.msg);
 ok('SCHEDULED UNPUBLISH: it is now Unpublished', (await stateOf(rowFor(page, P.scheduled))) === 'unpublished');
 ok('OFFICER: no JavaScript errors', page.errs.length === 0, page.errs.join('|'));
 
-// ───────────────────────── icon buttons and the phone layout ─────────────────────────
-// Publish is the only action that keeps its words; every other action is an icon with a tooltip and an accessible name.
-await papersPage(page);
+// ── hover sentences on the text buttons, and that they stay on screen
 {
-  const acts = page.locator('.educbt-papers .educbt-paper-actions');
-  const texts = await acts.locator('button:visible, a:visible').evaluateAll((els, fn) => { const seen = new Function('e', 'return (' + fn + ')(e)'); return els.map(e => ({ vis: seen(e), label: e.getAttribute('aria-label'), title: e.getAttribute('title'), cls: e.className, hasSvg: !!e.querySelector('svg') })); }, seenText.toString());
-  const textual = texts.filter(t => t.vis !== '');
-  ok('ICONS: the only button with visible words in the paper actions is Publish', textual.length > 0 && textual.every(t => t.vis === 'Publish'), JSON.stringify(textual.slice(0, 4)));
-  const icons = texts.filter(t => t.vis === '');
-  ok('ICONS: there are icon buttons on the page', icons.length >= 8, String(icons.length));
-  ok('ICONS: every icon button has an SVG, an accessible name and a tooltip', icons.every(t => t.hasSvg && t.label && t.title), JSON.stringify(icons.filter(t => !(t.hasSvg && t.label && t.title)).slice(0, 3)));
-  const kinds = new Set(icons.map(t => t.label));
-  for (const want of ['View details', 'View progress', 'Unpublish', 'Delete']) ok(`ICONS: "${want}" is an icon button`, [...kinds].some(k => k.startsWith(want)), [...kinds].join('|'));
-  const retakes = await page.locator('[data-lc-action="retake"]').evaluateAll((els, fn) => { const seen = new Function('e', 'return (' + fn + ')(e)'); return els.map(e => seen(e)); }, seenText.toString());
-  ok('ICONS: any Retake button has no visible words', retakes.every(t => t === ''), JSON.stringify(retakes));
-  const sr = await page.locator('.educbt-papers .educbt-ibtn .educbt-sr').first().evaluate(e => { const r = e.getBoundingClientRect(); return r.width <= 2 && r.height <= 2; });
-  ok('ICONS: the hidden text is really hidden (screen readers only)', sr);
-  const desk = await page.locator('.educbt-papers').first().evaluate(t => ({ cols: t.querySelectorAll('thead th').length, h: t.querySelector('tbody tr').getBoundingClientRect().height, w: t.getBoundingClientRect().width }));
-  ok('COMPACT: the papers table has 6 columns (it had 9) and slim rows', desk.cols === 6 && desk.h < 70, JSON.stringify(desk));
-  const ib = await page.locator('.educbt-papers .educbt-ibtn').first().evaluate(e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
-  ok('COMPACT: desktop icon buttons are small (32px)', ib[0] === 32 && ib[1] === 32, JSON.stringify(ib));
+  const tipsOf = async (pg) => pg.locator('.educbt-papers .educbt-btn[data-tip]').evaluateAll(es => es.map(e => ({ name: e.innerText.trim(), tip: e.getAttribute('data-tip'), title: e.getAttribute('title') })));
+  await papersPage(page); for (const t of await page.locator('[data-more-toggle]').all()) { await t.scrollIntoViewIfNeeded(); await t.click(); }
+  const all = await tipsOf(page); const kinds = new Map(all.map(t => [t.name, t]));
+  ok(`TOOLTIP: every button has a sentence saying what it does (${[...kinds.keys()].join(', ')})`, kinds.size >= 7 && [...kinds.values()].every(t => t.tip && t.tip.length > t.name.length + 15 && t.title === t.tip), JSON.stringify([...kinds.values()].filter(t => !(t.tip && t.tip.length > t.name.length + 15 && t.title === t.tip)).map(t => t.name)));
+  ok('TOOLTIP: Unpublish says nothing is deleted', /Nothing is deleted/.test(kinds.get('Unpublish')?.tip || ''));
+  ok('TOOLTIP: Publish says it opens at its opening time (not now)', /opening time/.test(kinds.get('Publish')?.tip || ''));
 }
-// ── hover tooltips: every icon says in a sentence what it does, and the bubble stays on screen ──
-{
-  const KNOWN = { 'View details': /schedule and settings/, 'View progress': /who is writing/, 'View attempts': /every student/, 'Unpublish': /away from students.*Nothing is deleted/, 'Delete': /before anyone has started/, 'Retake': /whole class sits this paper again/, 'Recompose': /question pool/, 'New access code': /old one stops working/, 'Generate access code': /invigilator reads out/ };
-  for (const [W, mobile] of [[1400, false], [390, true]]) {
-    const ctx = await b.newContext({ viewport: { width: W, height: 900 }, isMobile: mobile, hasTouch: mobile });
-    const tp = await ctx.newPage(); tp.setDefaultTimeout(40000); tp.setDefaultNavigationTimeout(90000);
-    await tp.goto(BASE + '/portal/login/'); await tp.fill('input[name="username"]', Z.officer); await tp.fill('input[name="password"]', Z.pw);
-    await Promise.all([tp.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), tp.click('button[type="submit"]')]);
-    await tp.goto(BASE + '/portal/exams/papers/'); await tp.waitForTimeout(2000);
-    const btns = tp.locator('.educbt-papers .educbt-ibtn[data-tip]'); const seen = new Map(); const n = await btns.count();
-    for (let i = 0; i < n; i++) {
-      const el = btns.nth(i); const name = await el.getAttribute('aria-label'); if (seen.has(name)) continue;
-      await el.scrollIntoViewIfNeeded(); await el.hover(); await tp.waitForTimeout(240);
-      seen.set(name, await el.evaluate(e => { const cs = getComputedStyle(e, '::after'), r = e.getBoundingClientRect(); const w = parseFloat(cs.width);
-        const right = r.right - parseFloat(cs.right) - parseFloat(cs.marginRight || 0), left = right - w;
-        return { shown: cs.visibility === 'visible' && cs.opacity === '1', text: e.getAttribute('data-tip'), title: e.getAttribute('title'), inside: left >= 0 && right <= innerWidth }; }));
-    }
-    ok(`TOOLTIP ${W}px: the icon kinds on the page were all hover-tested (${[...seen.keys()].join(', ')})`, seen.size >= 7, String(seen.size));
-    ok(`TOOLTIP ${W}px: hovering shows a visible bubble for every icon`, [...seen.values()].every(v => v.shown), JSON.stringify([...seen].filter(([, v]) => !v.shown).map(([k]) => k)));
-    ok(`TOOLTIP ${W}px: each bubble describes what the button does, not just its name`, [...seen].every(([k, v]) => v.text.length > k.length + 15 && (!KNOWN[k] || KNOWN[k].test(v.text))), JSON.stringify([...seen].filter(([k, v]) => !(v.text.length > k.length + 15 && (!KNOWN[k] || KNOWN[k].test(v.text)))).map(([k, v]) => [k, v.text])));
-    ok(`TOOLTIP ${W}px: the native tooltip text matches, for assistive tools`, [...seen.values()].every(v => v.title === v.text));
-    ok(`TOOLTIP ${W}px: every bubble stays fully inside the screen`, [...seen.values()].every(v => v.inside), JSON.stringify([...seen].filter(([, v]) => !v.inside).map(([k]) => k)));
-    if (mobile) {
-      // a touch has no hover: pressing and holding shows the bubble too
-      const un = tp.locator('.educbt-papers [data-lc-action="unpublish"] .educbt-ibtn').first();
-      ok('TOOLTIP phone: the stylesheet shows the bubble while an icon is pressed (touch has no hover)', await tp.evaluate(() => [...document.styleSheets].some(ss => { try { return [...ss.cssRules].some(r => r.cssText.includes('hover: none') && r.cssText.includes(':active::after')); } catch (e) { return false; } })));
-    }
-    await ctx.close();
+for (const [W, mobile] of [[1400, false], [390, true]]) {
+  const ctx = await b.newContext({ viewport: { width: W, height: 900 }, isMobile: mobile, hasTouch: mobile });
+  const tp = await ctx.newPage(); tp.setDefaultTimeout(40000); tp.setDefaultNavigationTimeout(90000);
+  await tp.goto(BASE + '/portal/login/'); await tp.fill('input[name="username"]', Z.officer); await tp.fill('input[name="password"]', Z.pw);
+  await Promise.all([tp.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), tp.click('button[type="submit"]')]);
+  await papersPage(tp);
+  for (const t of await tp.locator('[data-more-toggle]').all()) { await t.scrollIntoViewIfNeeded(); await t.click(); }
+  const btns = tp.locator('.educbt-papers .educbt-btn[data-tip]'); const seen = new Map(); const n = await btns.count();
+  for (let i = 0; i < n; i++) {
+    const el = btns.nth(i); const name = (await el.innerText()).trim(); if (seen.has(name)) continue;
+    await el.scrollIntoViewIfNeeded(); await el.hover(); await tp.waitForTimeout(240);
+    seen.set(name, await el.evaluate(e => { const cs = getComputedStyle(e, '::after'), r = e.getBoundingClientRect(); const w = parseFloat(cs.width);
+      const right = r.right - parseFloat(cs.right) - parseFloat(cs.marginRight || 0), left = right - w;
+      return { shown: cs.visibility === 'visible' && cs.opacity === '1', inside: left >= 0 && right <= innerWidth }; }));
   }
+  ok(`TOOLTIP ${W}px: hovering shows a bubble for every kind of button (${seen.size} kinds)`, seen.size >= 6 && [...seen.values()].every(v => v.shown), JSON.stringify([...seen].filter(([, v]) => !v.shown).map(([k]) => k)));
+  ok(`TOOLTIP ${W}px: every bubble stays fully inside the screen`, [...seen.values()].every(v => v.inside), JSON.stringify([...seen].filter(([, v]) => !v.inside).map(([k]) => k)));
+  await ctx.close();
 }
 
+// ── the phone layout: cards, no sideways scrolling, big enough to tap, More inside the card
 for (const W of [360, 390, 430, 768]) {
   const ctx = await b.newContext({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
   const mp = await ctx.newPage(); mp.setDefaultTimeout(40000); mp.setDefaultNavigationTimeout(90000);
   await mp.goto(BASE + '/portal/login/'); await mp.fill('input[name="username"]', Z.officer); await mp.fill('input[name="password"]', Z.pw);
   await Promise.all([mp.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), mp.click('button[type="submit"]')]);
-  await mp.goto(BASE + '/portal/exams/papers/'); await mp.waitForTimeout(2000);
+  await papersPage(mp);
   const m = await mp.evaluate(() => {
     const vw = innerWidth;
     const vis = e => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 2 && r.height > 2 && cs.visibility !== 'hidden' && cs.display !== 'none' && !e.closest('thead') && !e.classList.contains('educbt-sr'); };
@@ -163,26 +176,33 @@ for (const W of [360, 390, 430, 768]) {
     return {
       pageOverflow: document.documentElement.scrollWidth > vw + 1,
       tablesScrolling: tables.filter(t => t.scrollWidth > t.clientWidth + 2).length,
-      tables: tables.length,
       overflowing: [...document.querySelectorAll('.educbt-card *')].filter(e => vis(e) && e.getBoundingClientRect().right > vw + 1).length,
       theadVisible: tables.filter(t => { const r = t.querySelector('thead').getBoundingClientRect(); return r.width > 5 && r.height > 5; }).length,
-      smallTargets: [...document.querySelectorAll('.educbt-papers .educbt-ibtn, .educbt-papers .educbt-btn--sm')].filter(vis).filter(e => { const r = e.getBoundingClientRect(); return r.width < 38 || r.height < 38; }).length,
-      labelled: [...document.querySelectorAll('.educbt-papers tbody td')].filter(td => !td.classList.contains('educbt-card-title') && !td.classList.contains('educbt-card-actions') && !td.getAttribute('data-label')).length,
-      cardsLookLikeCards: getComputedStyle(document.querySelector('.educbt-papers tbody tr')).display === 'block',
+      smallTargets: [...document.querySelectorAll('.educbt-papers .educbt-paper-actions .educbt-btn')].filter(vis).filter(e => e.getBoundingClientRect().height < 42).length,
+      panelsOpen: [...document.querySelectorAll('tr.educbt-more-row')].filter(e => getComputedStyle(e).display !== 'none').length,
+      cardsLookLikeCards: getComputedStyle(document.querySelector('.educbt-papers tbody tr.educbt-paper-row')).display === 'block',
+      labelled: [...document.querySelectorAll('.educbt-papers tbody tr.educbt-paper-row td')].filter(td => !td.classList.contains('educbt-card-title') && !td.classList.contains('educbt-paper-subject') && !td.classList.contains('educbt-card-actions') && !td.classList.contains('educbt-paper-actions') && !td.getAttribute('data-label')).length,
     };
   });
   ok(`PHONE ${W}px: the page does not scroll sideways`, !m.pageOverflow, JSON.stringify(m));
   ok(`PHONE ${W}px: no table scrolls sideways (each row is a card)`, m.tablesScrolling === 0 && m.cardsLookLikeCards, JSON.stringify(m));
   ok(`PHONE ${W}px: nothing in any card runs off the screen`, m.overflowing === 0, String(m.overflowing));
   ok(`PHONE ${W}px: the column header row is hidden (labels sit on each line instead)`, m.theadVisible === 0, String(m.theadVisible));
-  ok(`PHONE ${W}px: icon buttons are at least 38px to tap`, m.smallTargets === 0, String(m.smallTargets));
+  ok(`PHONE ${W}px: the two buttons are at least 42px tall to tap`, m.smallTargets === 0, String(m.smallTargets));
+  ok(`PHONE ${W}px: More panels start closed (none is actually displayed)`, m.panelsOpen === 0, String(m.panelsOpen));
   ok(`PHONE ${W}px: every data line carries its label`, m.labelled === 0, String(m.labelled));
+  // open More on a card: it stays inside its card, the buttons fit, nothing overflows
+  const row = mp.locator('tr.educbt-paper-row').filter({ hasText: 'ZZLC' }).first(); const tg = row.locator('[data-more-toggle]'); const id = await tg.getAttribute('data-more-toggle');
+  await tg.scrollIntoViewIfNeeded(); await tg.tap(); await mp.waitForTimeout(250);
+  const o = await mp.evaluate((id) => { const p = document.getElementById(id), vw = innerWidth; const r = p.getBoundingClientRect();
+    return { shown: getComputedStyle(p).display !== 'none', right: Math.round(r.right), over: [...p.querySelectorAll('*')].filter(e => e.getBoundingClientRect().right > vw + 1).length, minH: Math.round(Math.min(...[...p.querySelectorAll('.educbt-btn')].map(e => e.getBoundingClientRect().height))), pageOverflow: document.documentElement.scrollWidth > vw + 1 }; }, id);
+  ok(`PHONE ${W}px: tapping More opens the panel inside the card, nothing overflows, buttons are 44px`, o.shown && o.over === 0 && !o.pageOverflow && o.minH >= 42, JSON.stringify(o));
   if (W === 390) {
-    const row = mp.locator(`tr:has(input[name="paper_id"][value="${P.live0}"])`).first();
-    ok('PHONE: the live paper card still shows Live and its icon buttons', (await row.locator('.educbt-lifecycle').innerText()).trim() === 'Live' && (await row.locator('[data-lc-action]').count()) === 3);
     let d = null; mp.on('dialog', async x => { d = x.message(); await x.dismiss(); });
-    await row.locator('[data-lc-action="unpublish"] button').tap(); await mp.waitForTimeout(900);
-    ok('PHONE: tapping Unpublish on a live paper still shows the confirmation', d && /LIVE/.test(d) && /anyone could start/.test(d), String(d));
+    const live = mp.locator('tr.educbt-paper-row[data-paper="' + P.live0 + '"]'); const lt = live.locator('[data-more-toggle]');
+    await lt.scrollIntoViewIfNeeded(); await lt.tap(); await mp.waitForTimeout(200);
+    await live.locator('xpath=following-sibling::tr[1]').locator('[data-lc-action="unpublish"] button').tap(); await mp.waitForTimeout(900);
+    ok('PHONE: tapping Unpublish (under More) on a live paper shows the confirmation', d && /LIVE/.test(d) && /anyone could start/.test(d), String(d));
   }
   await ctx.close();
 }
@@ -193,9 +213,9 @@ await b.close();
 ({ b, page } = await as(Z.teacher));
 await page.goto(BASE + '/portal/exams/papers/'); await page.waitForTimeout(2000);
 const body = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
-const tUnp = await page.locator('[data-lc-action="unpublish"]').count();
-const tPub = await page.locator('[data-lc-action="publish"]').count();
-ok('TEACHER: has no Unpublish or Publish buttons anywhere on the papers page', tUnp === 0 && tPub === 0, `unpublish=${tUnp} publish=${tPub} url=${page.url()}`);
+const tUnp = await page.locator('[data-lc-action="unpublish"], [data-lc-action="reschedule"], [data-lc-action="delete"]').count();
+const tPub = await page.locator('[data-lc-action="publish"], [data-lc-action="recompose"]').count();
+ok('TEACHER: has no Unpublish, Reschedule, Delete, Publish or Compose buttons anywhere on the papers page', tUnp === 0 && tPub === 0, `unpublish=${tUnp} publish=${tPub} url=${page.url()}`);
 await b.close();
 
 // ───────────────────────── students ─────────────────────────

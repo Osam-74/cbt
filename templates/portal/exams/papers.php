@@ -709,27 +709,39 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
             <p class="educbt-muted">No papers yet. Build the timetable from an examination above to create papers.</p>
         <?php else : ?>
             <script>
-/* Keep each icon button's tooltip inside the screen: measure where the bubble would land and nudge it back in. Runs on hover, keyboard focus and touch. */
+/* "More": opens the panel under a paper's row (and closes it again). The panel is its own table row, so it pushes the rows below it down.
+   Also keeps each button's hover sentence inside the screen. Plain script, no library; every button also works without it (the panel is
+   simply shown) because the row is only hidden once this script has run. */
 (function () {
-    if (window.__educbtTips) { return; } window.__educbtTips = true;
+    if (window.__educbtPapers) { return; } window.__educbtPapers = true;
+    document.documentElement.classList.add('educbt-js');
+    document.addEventListener('click', function (e) {
+        var t = e.target.closest ? e.target.closest('[data-more-toggle]') : null;
+        if (!t) { return; }
+        var row = document.getElementById(t.getAttribute('data-more-toggle'));
+        if (!row) { return; }
+        var open = row.hasAttribute('hidden');
+        if (open) { row.removeAttribute('hidden'); } else { row.setAttribute('hidden', ''); }
+        t.setAttribute('aria-expanded', open ? 'true' : 'false');
+        t.classList.toggle('is-open', open);
+        var owner = t.closest('tr'); if (owner) { owner.classList.toggle('educbt-paper-row--open', open); }
+    });
     function fit(btn) {
         btn.style.setProperty('--tip-shift', '0px');
-        var tip = btn.getAttribute('data-tip') || '';
-        if (!tip) { return; }
+        var tip = btn.getAttribute('data-tip') || ''; if (!tip) { return; }
         var vw = document.documentElement.clientWidth, r = btn.getBoundingClientRect();
-        var w = Math.min(240, vw < 861 ? Math.min(220, vw - 24) : 240);
-        // measure the real bubble width once it is laid out (it is max-content up to the cap)
+        var w = vw < 861 ? Math.min(220, vw - 24) : 240;
         var probe = document.createElement('span');
         probe.style.cssText = 'position:absolute;visibility:hidden;white-space:normal;max-width:' + w + 'px;width:max-content;font:500 12px/1.35 sans-serif;padding:7px 10px;';
         probe.textContent = tip; document.body.appendChild(probe);
         var bw = probe.getBoundingClientRect().width; document.body.removeChild(probe);
         var left = r.right - bw, right = r.right, shift = 0;
-        if (left < 8) { shift = left - 8; }           /* too far left: move the bubble right (negative margin-right) */
+        if (left < 8) { shift = left - 8; }
         if (right - shift > vw - 8) { shift = right - (vw - 8); }
-        btn.style.setProperty('--tip-shift', (shift) + 'px');
+        btn.style.setProperty('--tip-shift', shift + 'px');
     }
     ['mouseover', 'focusin', 'touchstart'].forEach(function (ev) {
-        document.addEventListener(ev, function (e) { var b = e.target && e.target.closest ? e.target.closest('.educbt-ibtn[data-tip]') : null; if (b) { fit(b); } }, { passive: true });
+        document.addEventListener(ev, function (e) { var b = e.target && e.target.closest ? e.target.closest('.educbt-btn[data-tip]') : null; if (b) { fit(b); } }, { passive: true });
     });
 })();
 </script>
@@ -747,7 +759,7 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
                     $pool          = (int) $p['composed'];
                     $per_student   = (int) $p['question_count'];
                     ?>
-                    <tr class="educbt-paper-row">
+                    <tr class="educbt-paper-row" data-paper="<?php echo esc_attr( (string) (int) $p['id'] ); ?>">
                         <td data-label="Subject" class="educbt-paper-subject educbt-card-title">
                             <strong><?php echo esc_html( (string) $p['subject_name'] ); ?></strong>
                             <span class="educbt-tags">
@@ -789,39 +801,50 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
                             $p_code     = (string) $p['access_code'];
                             require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-lifecycle-indicator.php';
                         ?></td>
-                        <td data-label="Actions" class="educbt-paper-actions educbt-card-actions">
-                            <?php
-                            // The access code belongs to a paper that can still be sat, so it is shown for Unpublished, Scheduled and Live,
-                            // and not for a Closed paper (a finished sitting has no use for it).
-                            $p_code_state = $p_state !== \EduCBTPro\Core\ExamClock::STATE_CLOSED;
-                            $p_published  = in_array( $p_state, [ \EduCBTPro\Core\ExamClock::STATE_SCHEDULED, \EduCBTPro\Core\ExamClock::STATE_LIVE ], true );
-                            $p_key_icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M13.5 9.5l2 2"/></svg>';
-                            if ( $p_code_state && ! $p_is_ca ) : ?>
-                            <span class="educbt-actions educbt-actions--code">
-                                <?php if ( $p_code !== '' ) : ?>
-                                    <code class="educbt-code<?php echo $p_published ? ' educbt-code--live' : ''; ?>"><?php echo esc_html( $p_code ); ?></code>
+                        <?php
+                        // The access code belongs to a paper that can still be sat (Unpublished, Scheduled, Live), not a Closed one, and not a CA test.
+                        $p_code_state = $p_state !== \EduCBTPro\Core\ExamClock::STATE_CLOSED && ! $p_is_ca;
+                        $p_published  = in_array( $p_state, [ \EduCBTPro\Core\ExamClock::STATE_SCHEDULED, \EduCBTPro\Core\ExamClock::STATE_LIVE ], true );
+                        $lc_more_extra = $p_code_state;   // tells the actions partial the More panel has content even if there are no other buttons
+                        ob_start();
+                        require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-lifecycle-actions.php';
+                        $p_actions_html = ob_get_clean();
+                        $p_more_panel   = $lc_more_html !== '' || $p_code_state;
+                        ?>
+                        <td data-label="Actions" class="educbt-paper-actions educbt-card-actions"><?php echo $p_actions_html; // built from escaped parts in the partial ?></td>
+                    </tr>
+                    <?php if ( $p_more_panel ) : ?>
+                    <tr class="educbt-more-row" id="<?php echo esc_attr( $lc_more_id ); ?>" hidden>
+                        <td colspan="6" class="educbt-more-cell">
+                            <div class="educbt-more-panel" role="group" aria-label="More actions for this paper">
+                                <?php echo $lc_more_html; // built from escaped parts in the partial ?>
+                                <?php if ( $p_code_state ) : ?>
+                                    <span class="educbt-codebox">
+                                        <span class="educbt-codebox__label">Access code</span>
+                                        <?php if ( $p_code !== '' ) : ?>
+                                            <code class="educbt-code<?php echo $p_published ? ' educbt-code--live' : ''; ?>"><?php echo esc_html( $p_code ); ?></code>
+                                        <?php else : ?>
+                                            <span class="educbt-muted">none yet</span>
+                                        <?php endif; ?>
+                                        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="educbt-actions__form"
+                                              onsubmit="return confirm('<?php echo $p_code !== '' ? 'Regenerate access code? The old code will stop working immediately.' : 'Generate an access code for this paper?'; ?>');">
+                                            <input type="hidden" name="action" value="educbt_regenerate_access_code">
+                                            <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
+                                            <?php wp_nonce_field( 'educbt_regenerate_access_code' ); ?>
+                                            <button type="submit" class="educbt-btn educbt-btn--sm educbt-btn--more" data-code-action="regenerate" title="<?php echo $p_code !== '' ? 'New code: replace the access code; the old one stops working at once' : 'Generate code: create the code the invigilator reads out'; ?>"><?php echo $p_code !== '' ? 'New code' : 'Generate code'; ?></button>
+                                        </form>
+                                    </span>
                                 <?php endif; ?>
-                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="educbt-actions__form"
-                                      onsubmit="return confirm('<?php echo $p_code !== '' ? 'Regenerate access code? The old code will stop working immediately.' : 'Generate an access code for this paper?'; ?>');">
-                                    <input type="hidden" name="action" value="educbt_regenerate_access_code">
-                                    <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                    <?php wp_nonce_field( 'educbt_regenerate_access_code' ); ?>
-                                    <button type="submit" class="educbt-ibtn" data-code-action="regenerate" title="<?php echo $p_code !== '' ? 'New access code: replace the code; the old one stops working at once' : 'Generate access code: create the code the invigilator reads out'; ?>" data-tip="<?php echo $p_code !== '' ? 'New access code: replace the code; the old one stops working at once' : 'Generate access code: create the code the invigilator reads out'; ?>" aria-label="<?php echo $p_code !== '' ? 'New access code' : 'Generate access code'; ?>"><?php echo $p_key_icon; ?><span class="educbt-sr"><?php echo $p_code !== '' ? 'New access code' : 'Generate access code'; ?></span></button>
-                                </form>
-                            </span>
-                            <?php endif; ?>
-                            <?php
-                            // Only the buttons that make sense for this state and this person.
-                            require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-lifecycle-actions.php';
-                            ?>
+                            </div>
                         </td>
                     </tr>
+                    <?php endif; ?>
                 <?php endforeach; ?>
                 </tbody>
             </table>
             </div>
             <p class="educbt-muted" style="margin-top:10px">
-                The access code is what the invigilator reads out in the exam hall. Students cannot open the paper without it. Use the key button to generate a new code.
+                The access code is what the invigilator reads out in the exam hall. Students cannot open the paper without it. Open "More" on a paper to see its code or make a new one.
             </p>
         <?php endif; ?>
     </section>
