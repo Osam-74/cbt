@@ -554,7 +554,10 @@ $type = (string) ( $result['type'] ?? '' );
 
     <?php elseif ( $type === 'unpublished' ) : ?>
         <h2>Paper unpublished</h2>
-        <p class="educbt-muted">Students can no longer see this paper. You can republish it any time.</p>
+        <p class="educbt-muted">Students can no longer see this paper. You can publish it again any time.</p>
+        <?php if ( (int) ( $result['submitted'] ?? 0 ) > 0 ) : ?>
+            <p class="educbt-muted"><?php echo esc_html( sprintf( '%d %s submitted with the answers saved so far. Nothing was deleted: the answers are kept and are marked as normal. They show as "Force-submitted" under Sessions.', (int) $result['submitted'], (int) $result['submitted'] === 1 ? 'sitting was' : 'sittings were' ) ); ?></p>
+        <?php endif; ?>
 
     <?php elseif ( $type === 'access_code_regenerated' ) : ?>
         <h2>Access code regenerated</h2>

@@ -128,6 +128,65 @@ class ExamClock {
         return $this->to_timestamp( isset( $paper['scheduled_at'] ) ? (string) $paper['scheduled_at'] : null );
     }
 
+    // ── PAPER LIFECYCLE ─────────────────────────────────────────────────────────────────────────────────────────────────
+    //
+    // A paper is in exactly one of four states, DERIVED from two things that already exist and are authoritative: the stored
+    // publication status and the paper clock (opens / closes). Nothing new is stored, so no historical row is rewritten.
+    //
+    //   UNPUBLISHED  Not released to students. Stored draft/scheduled (composed but not published), or a paper that was
+    //                withdrawn by hand: stored 'closed' while its closing time has NOT yet arrived.
+    //   SCHEDULED    Published, and its opening time has not arrived.
+    //   LIVE         Published (or ended-but-not-yet-swept), opening time reached, closing time not yet reached.
+    //   CLOSED       The closing time has passed. Whether the stored status still reads 'published' (the sweeper has not run
+    //                yet) or has become 'closed' makes no difference: both are Closed.
+    //
+    // Why a stored 'closed' with a FUTURE closing time means "withdrawn": the automatic closers only ever write 'closed' once
+    // the closing time has passed, so a 'closed' paper that still has time left can only have been unpublished by a person.
+    // A paper withdrawn AFTER its closing time is simply Closed, which is correct because it could never be live again.
+    public const STATE_UNPUBLISHED = 'unpublished';
+    public const STATE_SCHEDULED   = 'scheduled';
+    public const STATE_LIVE        = 'live';
+    public const STATE_CLOSED      = 'closed';
+
+    /**
+     * The lifecycle state of a paper row (an exam_papers row, with at least status; scheduled_at/closes_at/is_practice when present).
+     *
+     * @param int|null $now UTC timestamp to evaluate at; defaults to the server clock.
+     */
+    public function lifecycle( array $paper, ?int $now = null ): string {
+        $now    = $now ?? $this->now();
+        $status = (string) ( $paper['status'] ?? '' );
+
+        // Legacy v1 value: a paper already sat. It is a finished examination, never a withdrawn one.
+        if ( $status === 'completed' ) {
+            return self::STATE_CLOSED;
+        }
+
+        $opens  = $this->paper_opens_at( $paper );
+        $closes = $this->paper_closes_at( $paper );
+        $ended  = $closes !== null && $now >= $closes;
+
+        if ( $status === 'closed' ) {
+            // Stored closed. Naturally ended if the closing time has come; otherwise a person withdrew it. (A practice paper
+            // with no closing time can only have been closed by a person: its automatic closer needs a closes_at.)
+            return $ended ? self::STATE_CLOSED : self::STATE_UNPUBLISHED;
+        }
+
+        if ( $status !== 'published' ) {
+            return self::STATE_UNPUBLISHED;
+        }
+
+        if ( $ended ) {
+            return self::STATE_CLOSED;
+        }
+
+        if ( $opens !== null && $now < $opens ) {
+            return self::STATE_SCHEDULED;
+        }
+
+        return self::STATE_LIVE;
+    }
+
     /**
      * THE EFFECTIVE DEADLINE for one attempt: the earlier of the student's own timer and the paper's closing time.
      * Returns null when there is no student timer to run (no start time).

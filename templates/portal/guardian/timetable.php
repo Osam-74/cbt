@@ -30,11 +30,12 @@ $educbt_body = static function () use ( $children, $timetable, $school_id ): voi
                 <p class="educbt-muted">Nothing scheduled.</p>
             <?php else : ?>
                 <table class="educbt-table">
-                    <thead><tr><th>Subject</th><th>Date</th><th>Duration</th><th>Venue</th></tr></thead>
+                    <thead><tr><th>Subject</th><th>Status</th><th>Date</th><th>Duration</th><th>Venue</th></tr></thead>
                     <tbody>
                     <?php foreach ( $upcoming as $p ) : ?>
                         <tr>
                             <td><?php echo esc_html( (string) $p['subject_name'] ); ?></td>
+                            <td><?php $paper = $p; require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-lifecycle-indicator.php'; ?></td>
                             <td><?php echo esc_html( wp_date( 'D j M, g:ia', strtotime( (string) $p['scheduled_at'] . ' UTC' ) ) ); ?></td>
                             <td><?php echo esc_html( (string) round( (int) $p['duration_seconds'] / 60 ) ); ?> min</td>
                             <td><?php echo esc_html( (string) ( $p['venue'] ?? '' ) ?: '—' ); ?></td>

@@ -88,11 +88,14 @@ $series = (array) $wpdb->get_results(
     ARRAY_A
 );
 
+$attempts_table_l = \EduCBTPro\Core\Schema::table( 'attempts' );
 $papers = (array) $wpdb->get_results(
     $wpdb->prepare(
         "SELECT p.*, sub.name AS subject_name, c.display_name AS class_name,
                 COALESCE(es.series_type, 'examination') AS series_type,
                 (SELECT COUNT(*) FROM {$pq_table} pq WHERE pq.paper_id = p.id) AS composed,
+                (SELECT COUNT(*) FROM {$attempts_table_l} at_all WHERE at_all.paper_id = p.id AND at_all.school_id = p.school_id) AS attempt_total,
+                (SELECT COUNT(*) FROM {$attempts_table_l} at_live WHERE at_live.paper_id = p.id AND at_live.school_id = p.school_id AND at_live.status = 'in_progress') AS attempt_active,
                 (SELECT CONCAT(st.first_name,' ',st.last_name) FROM {$inv_table} i
                    INNER JOIN {$staff_table} st ON st.id = i.staff_id
                   WHERE i.paper_id = p.id LIMIT 1) AS invigilator
@@ -254,17 +257,23 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
         </p>
 
         <?php if ( ! empty( $waec_open ) ) : ?>
-            <table class="educbt-table" style="margin-bottom:14px">
-                <thead><tr><th>Open now</th><th>Class</th><th>Closes</th><th></th></tr></thead>
+            <table class="educbt-table educbt-cards" style="margin-bottom:14px">
+                <thead><tr><th>Open now</th><th>Class</th><th>Closes</th><th><span class="educbt-sr">Actions</span></th></tr></thead>
                 <tbody>
                 <?php foreach ( $waec_open as $o ) : ?>
                     <tr>
-                        <td><?php echo esc_html( (string) $o['subject_name'] ); ?></td>
-                        <td><?php echo esc_html( (string) ( $o['class_name'] ?? '' ) ); ?></td>
-                        <td><?php echo esc_html( get_date_from_gmt( (string) $o['closes_at'], 'j M Y, g:i a' ) ); ?></td>
-                        <td>
-                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline">
+                        <td data-label="Open now" class="educbt-card-title"><?php echo esc_html( (string) $o['subject_name'] ); ?></td>
+                        <td data-label="Class"><?php echo esc_html( (string) ( $o['class_name'] ?? '' ) ); ?></td>
+                        <td data-label="Closes"><?php echo esc_html( get_date_from_gmt( (string) $o['closes_at'], 'j M Y, g:i a' ) ); ?></td>
+                        <td class="educbt-card-actions">
+                            <?php
+                            // Closing a practice now is a manual withdrawal of a LIVE paper, so it asks first and says how many are writing.
+                            $waec_preview = ( new \EduCBTPro\Services\PaperLifecycleService() )->withdrawal_preview( $school_id, (int) $o['id'] );
+                            ?>
+                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline"
+                                  onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( "Close this practice now?\n\n" . $waec_preview['message'] ) ); ?>);">
                                 <input type="hidden" name="action" value="educbt_unpublish_paper">
+                                <input type="hidden" name="confirmed" value="1">
                                 <?php wp_nonce_field( 'educbt_unpublish_paper' ); ?>
                                 <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) (int) $o['id'] ); ?>">
                                 <button type="submit" class="educbt-btn educbt-btn--ghost">Close now</button>
@@ -383,12 +392,12 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
             <?php if ( empty( $ca_windows ) ) : ?>
                 <p class="educbt-muted">None yet. Open one below.</p>
             <?php else : ?>
-                <table class="educbt-table" style="margin-bottom:16px">
-                    <thead><tr><th>Assessment</th><th>Window</th><th>Per student</th><th>Subjects written</th><th>Papers</th><th>Status</th><th></th></tr></thead>
+                <table class="educbt-table educbt-cards" style="margin-bottom:16px">
+                    <thead><tr><th>Assessment</th><th>Window</th><th>Per student</th><th>Subjects written</th><th>Papers</th><th>Status</th><th><span class="educbt-sr">Actions</span></th></tr></thead>
                     <tbody>
                     <?php foreach ( $ca_windows as $w ) : ?>
                         <tr>
-                            <td><strong><?php echo esc_html( (string) $w['title'] ); ?></strong>
+                            <td data-label="Assessment" class="educbt-card-title"><strong><?php echo esc_html( (string) $w['title'] ); ?></strong>
                                 <?php if ( ! empty( $w['component_name'] ) ) : ?>
                                     <br><span class="educbt-muted" style="font-size:.78rem">
                                         counts towards <?php echo esc_html( (string) $w['component_name'] ); ?>
@@ -396,18 +405,18 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
                                     </span>
                                 <?php endif; ?>
                             </td>
-                            <td style="white-space:nowrap">
+                            <td data-label="Window">
                                 <?php echo esc_html( mysql2date( 'j M', (string) $w['starts_on'] ) ); ?>
                                 &ndash;
                                 <?php echo esc_html( mysql2date( 'j M Y', (string) $w['ends_on'] ) ); ?>
                             </td>
-                            <td><?php echo esc_html( (string) (int) $w['questions_per_student'] ); ?>
+                            <td data-label="Per student"><?php echo esc_html( (string) (int) $w['questions_per_student'] ); ?>
                                 <span class="educbt-muted">in <?php echo esc_html( (string) (int) $w['duration_minutes'] ); ?> min</span>
                             </td>
-                            <td><?php echo esc_html( (string) (int) $w['set_count'] ); ?></td>
-                            <td><?php echo esc_html( (string) (int) $w['paper_count'] ); ?></td>
-                            <td><span class="educbt-pill"><?php echo esc_html( ucfirst( (string) $w['status'] ) ); ?></span></td>
-                            <td style="white-space:nowrap">
+                            <td data-label="Subjects written"><?php echo esc_html( (string) (int) $w['set_count'] ); ?></td>
+                            <td data-label="Papers"><?php echo esc_html( (string) (int) $w['paper_count'] ); ?></td>
+                            <td data-label="Status"><span class="educbt-pill"><?php echo esc_html( ucfirst( (string) $w['status'] ) ); ?></span></td>
+                            <td class="educbt-card-actions">
                                 <?php if ( (int) $w['set_count'] > 0 ) : ?>
                                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline">
                                         <input type="hidden" name="action" value="educbt_compose_ca_window">
@@ -642,8 +651,8 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
         <?php if ( empty( $series ) ) : ?>
             <p class="educbt-muted">None yet. Create one above.</p>
         <?php else : ?>
-            <table class="educbt-table">
-                <thead><tr><th>Examination</th><th>Session / Term</th><th>Q-Bank Opens</th><th>Q-Bank Closes</th><th>Status</th><th></th></tr></thead>
+            <table class="educbt-table educbt-cards">
+                <thead><tr><th>Examination</th><th>Session / Term</th><th>Q-Bank Opens</th><th>Q-Bank Closes</th><th>Status</th><th><span class="educbt-sr">Actions</span></th></tr></thead>
                 <tbody>
                 <?php foreach ( $series as $s ) :
                     $has_papers = (int) $wpdb->get_var(
@@ -655,12 +664,12 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
                     $series_status = $has_papers > 0 ? 'Timetable Built' : ucfirst( (string) $s['status'] );
                 ?>
                     <tr>
-                        <td><strong><?php echo esc_html( (string) $s['title'] ); ?></strong></td>
-                        <td><?php echo esc_html( trim( (string) ( $s['session_title'] ?? '' ) . ' · ' . (string) ( $s['term_title'] ?? '' ), ' ·' ) ); ?></td>
-                        <td><?php echo esc_html( (string) ( $s['starts_on'] ?: '—' ) ); ?></td>
-                        <td><?php echo esc_html( (string) ( $s['ends_on'] ?? '—' ) ?: '—' ); ?></td>
-                        <td><span class="educbt-pill <?php echo $has_papers > 0 ? 'educbt-pill--published' : ''; ?>"><?php echo esc_html( $series_status ); ?></span></td>
-                        <td style="white-space:nowrap">
+                        <td data-label="Examination" class="educbt-card-title"><strong><?php echo esc_html( (string) $s['title'] ); ?></strong></td>
+                        <td data-label="Session / Term"><?php echo esc_html( trim( (string) ( $s['session_title'] ?? '' ) . ' · ' . (string) ( $s['term_title'] ?? '' ), ' ·' ) ); ?></td>
+                        <td data-label="Q-Bank opens"><?php echo esc_html( (string) ( $s['starts_on'] ?: '—' ) ); ?></td>
+                        <td data-label="Q-Bank closes"><?php echo esc_html( (string) ( $s['ends_on'] ?? '—' ) ?: '—' ); ?></td>
+                        <td data-label="Status"><span class="educbt-pill <?php echo $has_papers > 0 ? 'educbt-pill--published' : ''; ?>"><?php echo esc_html( $series_status ); ?></span></td>
+                        <td class="educbt-card-actions">
                             <?php if ( $has_papers > 0 ) : ?>
                                 <a class="educbt-btn" style="font-size:.78rem;padding:4px 10px" href="<?php echo esc_url( home_url( '/portal/exams/timetable/?series=' . (int) $s['id'] ) ); ?>">View timetable</a>
                             <?php else : ?>
@@ -699,144 +708,120 @@ $educbt_body = static function () use ( $flash, $subjects, $classes, $series, $p
         <?php if ( empty( $papers ) ) : ?>
             <p class="educbt-muted">No papers yet. Build the timetable from an examination above to create papers.</p>
         <?php else : ?>
-            <table class="educbt-table">
-                <thead><tr><th>Subject</th><th>Class</th><th>Type</th><th>When</th><th>Closes</th><th>Questions</th><th>Invigilator</th><th>Status</th><th></th></tr></thead>
+            <script>
+/* Keep each icon button's tooltip inside the screen: measure where the bubble would land and nudge it back in. Runs on hover, keyboard focus and touch. */
+(function () {
+    if (window.__educbtTips) { return; } window.__educbtTips = true;
+    function fit(btn) {
+        btn.style.setProperty('--tip-shift', '0px');
+        var tip = btn.getAttribute('data-tip') || '';
+        if (!tip) { return; }
+        var vw = document.documentElement.clientWidth, r = btn.getBoundingClientRect();
+        var w = Math.min(240, vw < 861 ? Math.min(220, vw - 24) : 240);
+        // measure the real bubble width once it is laid out (it is max-content up to the cap)
+        var probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:normal;max-width:' + w + 'px;width:max-content;font:500 12px/1.35 sans-serif;padding:7px 10px;';
+        probe.textContent = tip; document.body.appendChild(probe);
+        var bw = probe.getBoundingClientRect().width; document.body.removeChild(probe);
+        var left = r.right - bw, right = r.right, shift = 0;
+        if (left < 8) { shift = left - 8; }           /* too far left: move the bubble right (negative margin-right) */
+        if (right - shift > vw - 8) { shift = right - (vw - 8); }
+        btn.style.setProperty('--tip-shift', (shift) + 'px');
+    }
+    ['mouseover', 'focusin', 'touchstart'].forEach(function (ev) {
+        document.addEventListener(ev, function (e) { var b = e.target && e.target.closest ? e.target.closest('.educbt-ibtn[data-tip]') : null; if (b) { fit(b); } }, { passive: true });
+    });
+})();
+</script>
+<div class="educbt-papers-wrap">
+            <table class="educbt-table educbt-cards educbt-papers">
+                <thead><tr><th>Subject</th><th>Class</th><th>Opens / closes</th><th>Invigilator</th><th>Status</th><th><span class="educbt-sr">Actions</span></th></tr></thead>
                 <tbody>
                 <?php foreach ( $papers as $p ) : ?>
-                    <tr>
-                        <td><?php echo esc_html( (string) $p['subject_name'] ); ?></td>
-                        <td><?php echo esc_html( educbt_class_level_name( (string) $p['class_name'] ) ); ?></td>
-                        <td>
-                            <?php
-                            $p_series_type = (string) ( $p['series_type'] ?? 'examination' );
-                            $p_is_ca = (int) $p['is_practice'] === 1 || $p_series_type === 'ca_test';
-                            ?>
-                            <?php if ( $p_is_ca ) : ?>
-                                <span class="educbt-pill" style="background:#F3F7DC;color:#3F6B4A;border:1px solid #D3E64B"><?php echo esc_html( $paper_components[ (int) $p['id'] ] ?? 'CA Test' ); ?></span>
-                            <?php else : ?>
-                                <span class="educbt-pill" style="background:#E8F0E5;color:#173D26;border:1px solid #7C9473">Examination</span>
-                            <?php endif; ?>
-                            <?php if ( (string) ( $p['delivery_mode'] ?? 'cbt' ) === 'written' ) : ?>
-                                <span class="educbt-pill" style="background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;margin-left:4px">Written</span>
-                            <?php endif; ?>
-                        </td>
-                        <td><?php echo esc_html( wp_date( 'j M, g:ia', strtotime( (string) $p['scheduled_at'] . ' UTC' ) ) ); ?><br>
-                            <span class="educbt-muted"><?php echo esc_html( (string) round( (int) $p['duration_seconds'] / 60 ) ); ?> min</span></td>
-                        <td><?php
-                            $p_closes = (string) ( $p['closes_at'] ?? '' );
-                            if ( $p_closes !== '' && $p_closes !== '0000-00-00 00:00:00' ) {
-                                echo esc_html( wp_date( 'j M, g:ia', strtotime( (string) $p_closes . ' UTC' ) ) );
-                            } else {
-                                echo '<span class="educbt-muted">&mdash;</span>';
-                            }
-                        ?></td>
-                        <td><?php
-                            if ( (string) ( $p['delivery_mode'] ?? 'cbt' ) === 'written' ) {
-                                echo '<span class="educbt-muted">Written paper</span>';
-                            } else {
-                                $pool = (int) $p['composed'];
-                                $per_student = (int) $p['question_count'];
-                                if ( $pool === 0 ) {
-                                    echo '<span class="educbt-muted">Not composed</span>';
+                    <?php
+                    $p_series_type = (string) ( $p['series_type'] ?? 'examination' );
+                    $p_is_ca       = (int) $p['is_practice'] === 1 || $p_series_type === 'ca_test';
+                    $p_written     = (string) ( $p['delivery_mode'] ?? 'cbt' ) === 'written';
+                    $p_closes      = (string) ( $p['closes_at'] ?? '' );
+                    $p_has_close   = $p_closes !== '' && $p_closes !== '0000-00-00 00:00:00';
+                    $pool          = (int) $p['composed'];
+                    $per_student   = (int) $p['question_count'];
+                    ?>
+                    <tr class="educbt-paper-row">
+                        <td data-label="Subject" class="educbt-paper-subject educbt-card-title">
+                            <strong><?php echo esc_html( (string) $p['subject_name'] ); ?></strong>
+                            <span class="educbt-tags">
+                                <?php if ( $p_is_ca ) : ?>
+                                    <span class="educbt-tag educbt-tag--ca"><?php echo esc_html( $paper_components[ (int) $p['id'] ] ?? 'CA Test' ); ?></span>
+                                <?php else : ?>
+                                    <span class="educbt-tag educbt-tag--exam">Exam</span>
+                                <?php endif; ?>
+                                <?php if ( $p_written ) : ?><span class="educbt-tag educbt-tag--written">Written</span><?php endif; ?>
+                            </span>
+                            <span class="educbt-muted educbt-paper-meta"><?php
+                                if ( $p_written ) {
+                                    echo 'Written paper';
+                                } elseif ( $pool === 0 ) {
+                                    echo 'Not composed';
                                 } else {
-                                    echo esc_html( $pool . ' in pool' );
-                                    if ( $pool !== $per_student ) {
-                                        echo '<br><span class="educbt-muted" style="font-size:.8rem">' . esc_html( $per_student . ' per student' ) . '</span>';
-                                    }
+                                    echo esc_html( $pool . ' in pool' . ( $pool !== $per_student ? ', ' . $per_student . ' per student' : '' ) );
                                 }
-                            }
-                        ?></td>
-                        <td><?php echo esc_html( (string) ( $p['invigilator'] ?: '—' ) ); ?></td>
-                        <td><span class="educbt-pill educbt-pill--<?php echo esc_attr( (string) $p['status'] ); ?>"><?php echo esc_html( ucfirst( (string) $p['status'] ) ); ?></span></td>
-                        <td style="white-space:nowrap">
-                            <?php
-                            $p_status   = (string) $p['status'];
-                            $p_is_ca    = (int) $p['is_practice'] === 1 || (string) ( $p['series_type'] ?? 'examination' ) === 'ca_test';
+                            ?></span>
+                        </td>
+                        <td data-label="Class"><?php echo esc_html( educbt_class_level_name( (string) $p['class_name'] ) ); ?></td>
+                        <td data-label="Opens / closes">
+                            <?php echo esc_html( wp_date( 'j M, g:ia', strtotime( (string) $p['scheduled_at'] . ' UTC' ) ) ); ?>
+                            <span class="educbt-muted educbt-paper-meta"><?php
+                                echo $p_has_close ? 'closes ' . esc_html( wp_date( 'j M, g:ia', strtotime( $p_closes . ' UTC' ) ) ) : 'no closing time';
+                                echo ' &middot; ' . esc_html( (string) round( (int) $p['duration_seconds'] / 60 ) ) . ' min';
+                            ?></span>
+                        </td>
+                        <td data-label="Invigilator"><?php echo esc_html( (string) ( $p['invigilator'] ?: '—' ) ); ?></td>
+                        <td data-label="Status"><?php
+                            // The STATE of the paper (Unpublished / Scheduled / Live / Closed), derived from its stored status and its
+                            // opening and closing times, so a closed paper is never mistaken for one that was unpublished.
+                            $p_attempts = (int) ( $p['attempt_total'] ?? 0 );
+                            $p_active   = (int) ( $p['attempt_active'] ?? 0 );
+                            $paper      = $p;
+                            $lc_writing = $p_active;   // the office sees how many are writing; students never do
+                            $attempts   = $p_attempts;
+                            $p_state    = ( new \EduCBTPro\Services\PaperLifecycleService() )->state( $p );
                             $p_code     = (string) $p['access_code'];
-                            ?>
-                            <?php if ( $p_status === 'published' ) : ?>
-                                <?php if ( ! $p_is_ca && $p_code !== '' ) : ?>
-                                    <code style="font-size:13px;font-weight:700;letter-spacing:1px;background:#f0fdf4;padding:2px 8px;border-radius:4px;color:#166534"><?php echo esc_html( $p_code ); ?></code>
-                                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;margin-left:4px"
-                                          onsubmit="return confirm('Regenerate access code? The old code will stop working immediately.');">
-                                        <input type="hidden" name="action" value="educbt_regenerate_access_code">
-                                        <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                        <?php wp_nonce_field( 'educbt_regenerate_access_code' ); ?>
-                                        <button type="submit" class="educbt-btn" style="font-size:.8rem;padding:4px 10px;border-color:var(--sage);color:var(--forest)">↻</button>
-                                    </form>
-                                <?php elseif ( ! $p_is_ca ) : ?>
-                                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline"
-                                          onsubmit="return confirm('Generate an access code for this paper?');">
-                                        <input type="hidden" name="action" value="educbt_regenerate_access_code">
-                                        <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                        <?php wp_nonce_field( 'educbt_regenerate_access_code' ); ?>
-                                        <button type="submit" class="educbt-btn" style="font-size:.78rem;padding:4px 10px;border-color:var(--sage);color:var(--forest)">Generate code</button>
-                                    </form>
+                            require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-lifecycle-indicator.php';
+                        ?></td>
+                        <td data-label="Actions" class="educbt-paper-actions educbt-card-actions">
+                            <?php
+                            // The access code belongs to a paper that can still be sat, so it is shown for Unpublished, Scheduled and Live,
+                            // and not for a Closed paper (a finished sitting has no use for it).
+                            $p_code_state = $p_state !== \EduCBTPro\Core\ExamClock::STATE_CLOSED;
+                            $p_published  = in_array( $p_state, [ \EduCBTPro\Core\ExamClock::STATE_SCHEDULED, \EduCBTPro\Core\ExamClock::STATE_LIVE ], true );
+                            $p_key_icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M13.5 9.5l2 2"/></svg>';
+                            if ( $p_code_state && ! $p_is_ca ) : ?>
+                            <span class="educbt-actions educbt-actions--code">
+                                <?php if ( $p_code !== '' ) : ?>
+                                    <code class="educbt-code<?php echo $p_published ? ' educbt-code--live' : ''; ?>"><?php echo esc_html( $p_code ); ?></code>
                                 <?php endif; ?>
-                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;margin-right:4px"
-                                      onsubmit="return confirm('Unpublish this <?php echo $p_is_ca ? 'test' : 'exam'; ?>? Students will no longer see it. You can republish later.');">
-                                    <input type="hidden" name="action" value="educbt_unpublish_paper">
+                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="educbt-actions__form"
+                                      onsubmit="return confirm('<?php echo $p_code !== '' ? 'Regenerate access code? The old code will stop working immediately.' : 'Generate an access code for this paper?'; ?>');">
+                                    <input type="hidden" name="action" value="educbt_regenerate_access_code">
                                     <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                    <?php wp_nonce_field( 'educbt_unpublish_paper' ); ?>
-                                    <button type="submit" class="educbt-btn" style="color:#b45309;border-color:#fcd34d">Unpublish</button>
+                                    <?php wp_nonce_field( 'educbt_regenerate_access_code' ); ?>
+                                    <button type="submit" class="educbt-ibtn" data-code-action="regenerate" title="<?php echo $p_code !== '' ? 'New access code: replace the code; the old one stops working at once' : 'Generate access code: create the code the invigilator reads out'; ?>" data-tip="<?php echo $p_code !== '' ? 'New access code: replace the code; the old one stops working at once' : 'Generate access code: create the code the invigilator reads out'; ?>" aria-label="<?php echo $p_code !== '' ? 'New access code' : 'Generate access code'; ?>"><?php echo $p_key_icon; ?><span class="educbt-sr"><?php echo $p_code !== '' ? 'New access code' : 'Generate access code'; ?></span></button>
                                 </form>
-                            <?php elseif ( $p_status === 'closed' ) : ?>
-                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;margin-right:4px">
-                                    <input type="hidden" name="action" value="educbt_publish_paper">
-                                    <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                    <?php wp_nonce_field( 'educbt_publish_paper' ); ?>
-                                    <button type="submit" class="educbt-btn educbt-btn--primary">Republish</button>
-                                </form>
-                            <?php else : ?>
-                                <?php if ( ! $p_is_ca && $p_code !== '' ) : ?>
-                                    <code style="font-size:13px;font-weight:700;letter-spacing:1px;background:#f3f5ef;padding:2px 8px;border-radius:4px;color:#666"><?php echo esc_html( $p_code ); ?></code>
-                                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;margin-left:4px"
-                                          onsubmit="return confirm('Regenerate access code? The old code will stop working immediately.');">
-                                        <input type="hidden" name="action" value="educbt_regenerate_access_code">
-                                        <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                        <?php wp_nonce_field( 'educbt_regenerate_access_code' ); ?>
-                                        <button type="submit" class="educbt-btn" style="font-size:.8rem;padding:4px 10px;border-color:var(--sage);color:var(--forest)">↻</button>
-                                    </form>
-                                <?php elseif ( ! $p_is_ca ) : ?>
-                                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline"
-                                          onsubmit="return confirm('Generate an access code for this paper?');">
-                                        <input type="hidden" name="action" value="educbt_regenerate_access_code">
-                                        <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                        <?php wp_nonce_field( 'educbt_regenerate_access_code' ); ?>
-                                        <button type="submit" class="educbt-btn" style="font-size:.78rem;padding:4px 10px;border-color:var(--sage);color:var(--forest)">Generate code</button>
-                                    </form>
-                                <?php endif; ?>
-                                <?php if ( (string) ( $p['delivery_mode'] ?? 'cbt' ) !== 'written' ) : ?>
-                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline"
-                                      onsubmit="return confirm('Recompose this paper? This will refresh the question pool from all approved questions.');">
-                                    <input type="hidden" name="action" value="educbt_recompose_paper">
-                                    <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                    <?php wp_nonce_field( 'educbt_recompose_paper' ); ?>
-                                    <button type="submit" class="educbt-btn" style="font-size:.8rem;padding:4px 10px;border-color:var(--sage);color:var(--forest)"><?php echo (int) $p['composed'] === 0 ? 'Compose' : 'Recompose'; ?></button>
-                                </form>
-                                <?php endif; ?>
-                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline">
-                                    <input type="hidden" name="action" value="educbt_publish_paper">
-                                    <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                    <?php wp_nonce_field( 'educbt_publish_paper' ); ?>
-                                    <button type="submit" class="educbt-btn">Publish</button>
-                                </form>
+                            </span>
                             <?php endif; ?>
-
-                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;margin-left:4px"
-                                  onsubmit="return confirm('Delete this paper? This cannot be undone.');">
-                                <input type="hidden" name="action" value="educbt_delete_paper">
-                                <input type="hidden" name="paper_id" value="<?php echo esc_attr( (string) $p['id'] ); ?>">
-                                <?php wp_nonce_field( 'educbt_delete_paper' ); ?>
-                                <button type="submit" class="educbt-btn" style="color:#b91c1c;border-color:#f3c9c9">Delete</button>
-                            </form>
+                            <?php
+                            // Only the buttons that make sense for this state and this person.
+                            require EDUCBT_PRO_PATH . 'templates/portal/partials/paper-lifecycle-actions.php';
+                            ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
             <p class="educbt-muted" style="margin-top:10px">
-                The access code is what the invigilator reads out in the exam hall. Students cannot open the paper without it. Click ↻ to generate a new code.
+                The access code is what the invigilator reads out in the exam hall. Students cannot open the paper without it. Use the key button to generate a new code.
             </p>
         <?php endif; ?>
     </section>

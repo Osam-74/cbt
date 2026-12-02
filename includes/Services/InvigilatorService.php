@@ -359,7 +359,7 @@ class InvigilatorService {
 
         $row = $wpdb->get_row(
             $wpdb->prepare(
-                "SELECT a.*, p.scheduled_at, p.duration_seconds
+                "SELECT a.*, p.scheduled_at, p.closes_at, p.duration_seconds, p.is_practice
                  FROM {$attempts} a INNER JOIN {$papers} p ON p.id = a.paper_id
                  WHERE a.id = %d AND a.school_id = %d",
                 $attempt_id,
@@ -372,9 +372,14 @@ class InvigilatorService {
             return [ 'success' => false, 'error' => 'attempt_not_found' ];
         }
 
-        $ends = $this->clock->to_timestamp( (string) $row['scheduled_at'] );
+        // The sitting may only be reopened while it still has time under the TWO clocks: the student's effective deadline is the
+        // earlier of their own timer and the paper's closing time, so a reopened student can never outlive the paper.
+        $deadline = $this->clock->effective_deadline(
+            [ 'time_started' => (string) ( $row['started_at'] ?? '' ), 'extension_seconds' => absint( $row['extension_seconds'] ?? 0 ) ],
+            $row
+        );
 
-        if ( $ends === null || ( $ends + absint( $row['duration_seconds'] ) + absint( $row['extension_seconds'] ) ) < $this->clock->now() ) {
+        if ( $deadline === null || $deadline <= $this->clock->now() ) {
             return [ 'success' => false, 'error' => 'sitting_has_ended' ];
         }
 

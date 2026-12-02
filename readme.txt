@@ -4,7 +4,7 @@ Tags: education, cbt, school-management, exam, results
 Requires at least: 6.8
 Tested up to: 6.8
 Requires PHP: 8.2
-Stable tag: 3.40.3
+Stable tag: 3.41.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -84,6 +84,21 @@ Yes. EduCBT Frontend Portal theme is available for student/staff-facing workflow
 5. Frontend portal pages for login, exams, and dashboard
 
 == Changelog ==
+
+= 3.41.0 =
+- Exam papers now show where they are in their life: Unpublished, Scheduled, Live or Closed. The state is worked out from the paper's publication and its opening and closing times, so nothing is stored for it and no existing paper, attempt, answer or score is changed.
+  - Unpublished: not released to students. Scheduled: published, opens later. Live: open now. Closed: its closing time has passed.
+  - A Closed paper is no longer mistaken for an Unpublished one, and it no longer disappears from students: it stays on their timetable marked Closed, with their own sitting shown as Completed when they finished.
+- The buttons now follow the state and the person. Unpublished: Compose, Publish, Delete (until anyone has sat). Scheduled: View details, Reschedule, Unpublish. Live: View details, View progress, Unpublish. Closed: View details, View attempts, Retake (when allowed). Staff who cannot manage papers see none of the management buttons. The old "Republish" button is gone: a paper that has closed has finished, and a paper that was withdrawn is simply Unpublished and can be published again.
+- Unpublishing a LIVE paper now asks first. It says that students may be writing, how many are writing right now, and what will happen: each of those sittings is submitted straight away with the answers saved so far, marked as normal, and shown as Force-submitted under Sessions. Nothing is deleted. Before, the paper was withdrawn silently and the students were left mid-sitting. A paper that has already reached its closing time cannot be unpublished, because it has finished.
+- Unpublishing a paper that has not opened yet takes one click and changes none of its dates.
+- Automatic closure at the closing time and manual unpublishing are separate things: the first submits remaining sittings as "timeout" and leaves the paper Closed; the second submits them as "forced" and leaves it Unpublished.
+- Reopening a sitting that was closed in error now follows the two clocks, so a sitting can never be brought back after its paper has closed.
+- Students still never see an unpublished or withdrawn paper. A paper that reached its closing time stays on their timetable as Closed for the rest of the term (or for 30 days when it belongs to no examination).
+- The Exam Papers list is now compact and works on a phone. Every action is a small icon button except Publish, which keeps its word. Hovering (or focusing, or pressing and holding on a touch screen) an icon shows a short sentence saying what it does. On a phone each paper is a card instead of a table row, and the examinations, continuous assessment and WAEC practice lists on the same page do the same.
+- The student timetable, student dashboard and guardian timetable show the state in words. The teacher dashboard no longer says "Live" for a test that has not opened yet.
+- The Sessions page can show one exact paper (View attempts).
+- No database change. Existing papers, attempts, answers, scores and timetable links are untouched.
 
 = 3.40.3 =
 - CORRECTION to 3.40.2. A student's time can never run past the paper's closing time. 3.40.2 let a student who had started keep their full time even after the paper closed; that was wrong and is reversed. Every student's deadline is now the EARLIER of (the moment they started plus their own minutes, plus any extra time given) and the paper's closing time. A student who starts at 1:30 PM on a paper that closes at 2:00 PM sees a 30 minute countdown and is submitted at 2:00 PM, not 2:30 PM. Extra time can never carry a student past the closing time either.

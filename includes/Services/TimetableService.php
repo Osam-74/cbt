@@ -227,6 +227,37 @@ class TimetableService {
      * Upcoming papers for a student — the dashboard's "what's next" panel.
      */
     public function upcoming_for_student( int $school_id, int $student_id, int $limit = 10 ): array {
+        // Papers that are still ahead or open: Scheduled and Live. A closed paper is not "upcoming" (see schedule_for_student for the
+        // full picture, which keeps it visible as Closed). The state is the lifecycle one, from the paper clock, never from a
+        // student's duration.
+        $rows = array_filter(
+            $this->schedule_for_student( $school_id, $student_id, 500 ),
+            static fn( array $r ): bool => in_array( (string) $r['lifecycle'], [ \EduCBTPro\Core\ExamClock::STATE_SCHEDULED, \EduCBTPro\Core\ExamClock::STATE_LIVE ], true )
+        );
+
+        // Same order callers always had: soonest first (the dashboard's "next exam" reads the first row).
+        $rows = array_values( $rows );
+        usort( $rows, static fn( array $x, array $y ): int => strcmp( (string) $x['scheduled_at'], (string) $y['scheduled_at'] ) );
+
+        return array_slice( $rows, 0, max( 1, $limit ) );
+    }
+
+    /**
+     * Every paper released to this student that they should still be able to see, each with its lifecycle state:
+     *
+     *   scheduled  published, opens later         (an upcoming examination)
+     *   live       open now                       (available)
+     *   closed     its closing time has passed    (stays visible, marked Closed, so it never looks as if it was unpublished)
+     *
+     * Unpublished papers are never returned: they were not released. Withdrawn papers are therefore absent too, which is right,
+     * and a paper that merely reached its closing time is NOT, which is the point.
+     *
+     * Closed papers are kept for the current term (via the paper's series), or for 30 days when a paper has no series, so the list
+     * does not grow without end. The student's own attempt status is attached so a finished sitting keeps its completion status.
+     *
+     * @return array<int,array<string,mixed>> ordered: live first, then scheduled by date, then closed newest first
+     */
+    public function schedule_for_student( int $school_id, int $student_id, int $limit = 60 ): array {
         global $wpdb;
 
         $papers      = Schema::table( 'exam_papers' );
@@ -234,18 +265,24 @@ class TimetableService {
         $enrollments = Schema::table( 'enrollments' );
         $registered  = Schema::table( 'student_subjects' );
         $sessions    = Schema::table( 'academic_sessions' );
+        $series      = Schema::table( 'exam_series' );
+        $terms       = Schema::table( 'terms' );
+        $attempts    = Schema::table( 'attempts' );
 
-        return (array) $wpdb->get_results(
+        $rows = (array) $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT p.id, p.scheduled_at, p.closes_at, p.duration_seconds, p.venue, p.access_code, p.requires_access_code, p.delivery_mode, s.name AS subject_name
+                "SELECT p.id, p.scheduled_at, p.closes_at, p.duration_seconds, p.venue, p.access_code, p.requires_access_code,
+                        p.delivery_mode, p.status, p.is_practice, p.series_id, s.name AS subject_name,
+                        (SELECT a.status FROM {$attempts} a WHERE a.paper_id = p.id AND a.student_id = %d ORDER BY a.id DESC LIMIT 1) AS attempt_status,
+                        (SELECT a2.id FROM {$attempts} a2 WHERE a2.paper_id = p.id AND a2.student_id = %d ORDER BY a2.id DESC LIMIT 1) AS attempt_id,
+                        t.is_current AS term_is_current
                  FROM {$papers} p
                  INNER JOIN {$subjects} s ON s.id = p.subject_id
-                 WHERE p.school_id = %d AND p.status = 'published'
+                 LEFT JOIN {$series} se ON se.id = p.series_id
+                 LEFT JOIN {$terms} t ON t.id = se.term_id
+                 WHERE p.school_id = %d
                    AND p.is_practice = 0
-                   AND (
-                       (p.closes_at IS NOT NULL AND p.closes_at > %s)
-                       OR (p.closes_at IS NULL AND DATE_ADD(p.scheduled_at, INTERVAL p.duration_seconds SECOND) > %s)
-                   )
+                   AND p.status IN ('published', 'closed', 'completed')
                    AND (
                        EXISTS (SELECT 1 FROM {$registered} rs WHERE rs.student_id = %d AND rs.subject_id = p.subject_id)
                        OR (p.class_id IS NOT NULL AND EXISTS (
@@ -253,22 +290,60 @@ class TimetableService {
                            INNER JOIN {$sessions} ss ON ss.id = e.session_id AND ss.is_current = 1
                            WHERE e.student_id = %d AND e.class_id = p.class_id AND e.status = 'active'
                        ))
-                       OR (p.class_id IS NULL AND EXISTS (
-                           SELECT 1 FROM {$registered} rs2 WHERE rs2.student_id = %d AND rs2.subject_id = p.subject_id
-                       ))
                    )
                  ORDER BY p.scheduled_at ASC
-                 LIMIT %d",
+                 LIMIT 400",
+                $student_id,
+                $student_id,
                 $school_id,
-                current_time( 'mysql', true ),
-                current_time( 'mysql', true ),
                 $student_id,
-                $student_id,
-                $student_id,
-                $limit
+                $student_id
             ),
             ARRAY_A
         );
+
+        $clock = new \EduCBTPro\Core\ExamClock();
+        $now   = $clock->now();
+        $out   = [];
+
+        foreach ( $rows as $row ) {
+            $state = $clock->lifecycle( $row, $now );
+
+            // A paper that was withdrawn (stored closed, closing time still ahead) was taken back from students: not shown.
+            if ( $state === \EduCBTPro\Core\ExamClock::STATE_UNPUBLISHED ) {
+                continue;
+            }
+
+            if ( $state === \EduCBTPro\Core\ExamClock::STATE_CLOSED ) {
+                $closing = $clock->paper_closes_at( $row );
+                $recent  = $closing !== null && ( $now - $closing ) <= 30 * DAY_IN_SECONDS;
+                $in_term = $row['term_is_current'] !== null && (int) $row['term_is_current'] === 1;
+                if ( ! $in_term && ! ( $row['term_is_current'] === null && $recent ) ) {
+                    continue;
+                }
+            }
+
+            $row['lifecycle'] = $state;
+            $out[]            = $row;
+        }
+
+        $rank = [
+            \EduCBTPro\Core\ExamClock::STATE_LIVE      => 0,
+            \EduCBTPro\Core\ExamClock::STATE_SCHEDULED => 1,
+            \EduCBTPro\Core\ExamClock::STATE_CLOSED    => 2,
+        ];
+        usort( $out, static function ( array $x, array $y ) use ( $rank ): int {
+            $r = $rank[ $x['lifecycle'] ] <=> $rank[ $y['lifecycle'] ];
+            if ( $r !== 0 ) {
+                return $r;
+            }
+            // Closed: newest first. Live and scheduled: soonest first.
+            return $x['lifecycle'] === \EduCBTPro\Core\ExamClock::STATE_CLOSED
+                ? strcmp( (string) $y['scheduled_at'], (string) $x['scheduled_at'] )
+                : strcmp( (string) $x['scheduled_at'], (string) $y['scheduled_at'] );
+        } );
+
+        return array_slice( $out, 0, max( 1, $limit ) );
     }
 
     /**

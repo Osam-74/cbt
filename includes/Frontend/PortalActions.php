@@ -2019,13 +2019,25 @@ class PortalActions {
             $this->fail( 'You do not have permission to unpublish papers.' );
         }
 
-        $result = ( new \EduCBTPro\Services\ExamPaperService() )->unpublish( $school_id, absint( $_POST['paper_id'] ?? 0 ) );
+        $paper_id  = absint( $_POST['paper_id'] ?? 0 );
+        $confirmed = ! empty( $_POST['confirmed'] );
+
+        $lifecycle = new \EduCBTPro\Services\PaperLifecycleService();
+        $result    = $lifecycle->withdraw( $school_id, $paper_id, absint( ( new Scope() )->actor()['id'] ?? 0 ), $confirmed );
 
         if ( empty( $result['success'] ) ) {
-            $this->fail( 'Cannot unpublish: ' . $this->readable( $result['errors'] ?? [] ) );
+            $errors = (array) ( $result['errors'] ?? [] );
+            if ( in_array( 'confirmation_required', $errors, true ) ) {
+                // Never withdraw a live paper without an explicit yes. Say exactly what would happen.
+                $this->fail( 'Not unpublished yet. ' . $lifecycle->withdrawal_preview( $school_id, $paper_id )['message'] . ' Use Unpublish again and confirm to go ahead.' );
+            }
+            if ( in_array( 'already_closed', $errors, true ) ) {
+                $this->fail( 'This paper has already closed at its closing time, so there is nothing to unpublish. It stays on record as a closed examination.' );
+            }
+            $this->fail( 'Cannot unpublish: ' . $this->readable( $errors ) );
         }
 
-        $this->succeed( [ 'type' => 'unpublished' ] );
+        $this->succeed( [ 'type' => 'unpublished', 'state' => (string) ( $result['state'] ?? '' ), 'submitted' => (int) ( $result['submitted'] ?? 0 ) ] );
     }
 
     /**
@@ -4602,6 +4614,8 @@ class PortalActions {
      */
     private function readable( array $errors ): string {
         $map = [
+            'not_published'  => 'that paper is not published.',
+            'paper_not_found' => 'that paper was not found.',
             'first_name'     => 'First name is required.',
             'last_name'      => 'Surname is required.',
             'required'       => 'This field is required.',

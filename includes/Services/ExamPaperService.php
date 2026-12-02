@@ -1246,30 +1246,16 @@ class ExamPaperService {
     }
 
     /**
-     * Unpublish a paper — removes it from student dashboards without deleting it.
-     * The teacher can republish later. This is the "unpublish" button action.
+     * Unpublish a paper: a person deliberately withdraws it. Removes it from student dashboards without deleting anything.
+     *
+     * This is NOT the automatic closure at the closing time. It is done by PaperLifecycleService::withdraw(), which keeps every
+     * attempt and answer, submits (rather than drops) any sitting still in progress, and refuses to withdraw a live paper unless the
+     * caller has confirmed. The signature is unchanged so existing callers keep working; $confirmed is how a confirmed request says so.
+     *
+     * @return array{success:bool,errors?:array<int,string>,submitted?:int}
      */
-    public function unpublish( int $school_id, int $paper_id ): array {
-        global $wpdb;
-
-        $papers = Schema::table( 'exam_papers' );
-
-        $paper = $wpdb->get_row(
-            $wpdb->prepare( "SELECT * FROM {$papers} WHERE id = %d AND school_id = %d", $paper_id, $school_id ),
-            ARRAY_A
-        );
-
-        if ( ! $paper ) {
-            return [ 'success' => false, 'errors' => [ 'paper_not_found' ] ];
-        }
-
-        if ( (string) $paper['status'] !== 'published' ) {
-            return [ 'success' => false, 'errors' => [ 'not_published' ] ];
-        }
-
-        $wpdb->update( $papers, [ 'status' => 'closed' ], [ 'id' => $paper_id, 'school_id' => $school_id ], [ '%s' ], [ '%d', '%d' ] );
-
-        return [ 'success' => true ];
+    public function unpublish( int $school_id, int $paper_id, bool $confirmed = false, int $staff_id = 0 ): array {
+        return ( new PaperLifecycleService() )->withdraw( $school_id, $paper_id, $staff_id, $confirmed );
     }
 
     /**

@@ -564,7 +564,8 @@ $educbt_body = static function () use (
                                         } else {
                                             $time_display = $time_start;
                                         }
-                                        echo esc_html( $time_display . ( (string) ( $paper['delivery_mode'] ?? 'cbt' ) === 'written' ? ' · Written' : '' ) );
+                                        $paper_state_word = ( new \EduCBTPro\Services\PaperLifecycleService() )->indicator( (string) ( $paper['lifecycle'] ?? 'scheduled' ) )['label'];
+                                        echo esc_html( $paper_state_word . ' · ' . $time_display . ( (string) ( $paper['delivery_mode'] ?? 'cbt' ) === 'written' ? ' · Written' : '' ) );
                                     ?></span>
                                 </span>
                             </div>

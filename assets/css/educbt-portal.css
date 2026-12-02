@@ -345,6 +345,95 @@ body.educbt-portal .educbt-pill--pending, body.educbt-portal .educbt-pill--submi
 body.educbt-portal .educbt-pill--graded { background: #dbeafe !important; color: #1e40af !important; }
 body.educbt-portal .educbt-pill--rejected { background: #fee2e2 !important; color: #991b1b !important; }
 
+/* ---------- Paper lifecycle: Unpublished / Scheduled / Live / Closed ----------
+   The state is always written out as a word beside a dot. Colour never carries the meaning on its own. */
+body.educbt-portal .educbt-lifecycle { display: inline-flex !important; align-items: center !important; gap: 6px !important; padding: 3px 10px !important; border-radius: 999px !important; font-size: 12px !important; font-weight: 700 !important; letter-spacing: .02em !important; white-space: nowrap !important; }
+body.educbt-portal .educbt-lifecycle__dot { width: 8px !important; height: 8px !important; border-radius: 50% !important; background: currentColor !important; display: inline-block !important; }
+body.educbt-portal .educbt-lifecycle--unpublished { background: #f1f3f2 !important; color: #5b6660 !important; }
+body.educbt-portal .educbt-lifecycle--scheduled { background: #dbeafe !important; color: #1e40af !important; }
+body.educbt-portal .educbt-lifecycle--live { background: #dcfce7 !important; color: #166534 !important; }
+body.educbt-portal .educbt-lifecycle--live .educbt-lifecycle__dot { animation: educbt-live-pulse 1.6s ease-in-out infinite; }
+body.educbt-portal .educbt-lifecycle--closed { background: #fee2e2 !important; color: #991b1b !important; }
+@keyframes educbt-live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { body.educbt-portal .educbt-lifecycle--live .educbt-lifecycle__dot { animation: none; } }
+
+/* ---------- Exam papers: compact table, icon buttons, phone layout ---------- */
+body.educbt-portal .educbt-sr { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; border: 0 !important; }
+
+/* The icon button: 32px square, one outline, the icon says what it is, the tooltip and screen-reader text say it in words. */
+body.educbt-portal .educbt-ibtn { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 32px !important; height: 32px !important; padding: 0 !important; margin: 0 !important; border: 1px solid #c9d6cd !important; border-radius: 8px !important; background: #fff !important; color: #14532d !important; cursor: pointer !important; text-decoration: none !important; line-height: 1 !important; flex: 0 0 auto !important; transition: background .12s, border-color .12s, color .12s !important; }
+body.educbt-portal .educbt-ibtn svg { width: 17px !important; height: 17px !important; fill: none !important; stroke: currentColor !important; stroke-width: 1.8 !important; stroke-linecap: round !important; stroke-linejoin: round !important; pointer-events: none !important; }
+body.educbt-portal .educbt-ibtn:hover, body.educbt-portal .educbt-ibtn:focus-visible { background: #ecf5ee !important; border-color: #7c9473 !important; }
+body.educbt-portal .educbt-ibtn:focus-visible, body.educbt-portal .educbt-btn--sm:focus-visible { outline: 2px solid #14532d !important; outline-offset: 2px !important; }
+body.educbt-portal .educbt-ibtn--warn { color: #b45309 !important; border-color: #fcd34d !important; }
+body.educbt-portal .educbt-ibtn--warn:hover, body.educbt-portal .educbt-ibtn--warn:focus-visible { background: #fffbeb !important; border-color: #f59e0b !important; }
+body.educbt-portal .educbt-ibtn--danger { color: #b91c1c !important; border-color: #f3c9c9 !important; }
+body.educbt-portal .educbt-ibtn--danger:hover, body.educbt-portal .educbt-ibtn--danger:focus-visible { background: #fef2f2 !important; border-color: #ef4444 !important; }
+body.educbt-portal .educbt-btn--sm { font-size: 12.5px !important; padding: 6px 14px !important; min-height: 32px !important; border-radius: 8px !important; }
+
+body.educbt-portal .educbt-actions { display: inline-flex !important; flex-wrap: wrap !important; align-items: center !important; justify-content: flex-end !important; gap: 6px !important; vertical-align: middle !important; }
+body.educbt-portal .educbt-actions__form { display: inline-flex !important; margin: 0 !important; }
+body.educbt-portal .educbt-actions--code { margin-right: 8px !important; }
+body.educbt-portal .educbt-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; font-size: 12.5px !important; font-weight: 700 !important; letter-spacing: 1px !important; background: #f3f5ef !important; color: #666 !important; padding: 3px 8px !important; border-radius: 6px !important; }
+body.educbt-portal .educbt-code--live { background: #f0fdf4 !important; color: #166534 !important; }
+
+body.educbt-portal .educbt-tags { display: inline-flex !important; gap: 4px !important; margin-left: 6px !important; vertical-align: middle !important; }
+body.educbt-portal .educbt-tag { display: inline-block !important; padding: 1px 7px !important; border-radius: 5px !important; font-size: 10.5px !important; font-weight: 700 !important; letter-spacing: .03em !important; text-transform: uppercase !important; }
+body.educbt-portal .educbt-tag--exam { background: #e8f0e5 !important; color: #173d26 !important; }
+body.educbt-portal .educbt-tag--ca { background: #f3f7dc !important; color: #3f6b4a !important; }
+body.educbt-portal .educbt-tag--written { background: #fef3c7 !important; color: #92400e !important; }
+body.educbt-portal .educbt-paper-meta { display: block !important; font-size: 11.5px !important; line-height: 1.35 !important; margin-top: 1px !important; }
+
+/* Hover / keyboard-focus tooltip for icon buttons: says what the icon does, in a sentence. Appears at once (the browser's own title tooltip is slow
+   and never shows on touch screens). Text comes from data-tip; title stays as the fallback for assistive tools. */
+body.educbt-portal .educbt-ibtn[data-tip] { position: relative !important; }
+body.educbt-portal .educbt-ibtn[data-tip]::after { content: attr(data-tip); position: absolute !important; bottom: calc(100% + 8px) !important; right: 0 !important; left: auto !important; margin-right: var(--tip-shift, 0px) !important; width: max-content !important; max-width: 240px !important; padding: 7px 10px !important; border-radius: 8px !important; background: #14301f !important; color: #fff !important; font-size: 12px !important; font-weight: 500 !important; line-height: 1.35 !important; letter-spacing: 0 !important; text-transform: none !important; text-align: left !important; white-space: normal !important; box-shadow: 0 6px 18px rgba(0,0,0,.22) !important; opacity: 0 !important; visibility: hidden !important; transform: translateY(3px) !important; transition: opacity .12s, transform .12s, visibility .12s !important; pointer-events: none !important; z-index: 60 !important; }
+body.educbt-portal .educbt-ibtn[data-tip]::before { content: "" !important; position: absolute !important; bottom: calc(100% + 3px) !important; right: 11px !important; margin-right: 0 !important; border: 5px solid transparent !important; border-top-color: #14301f !important; border-bottom: 0 !important; opacity: 0 !important; visibility: hidden !important; transition: opacity .12s !important; pointer-events: none !important; z-index: 61 !important; }
+body.educbt-portal .educbt-ibtn[data-tip]:hover::after, body.educbt-portal .educbt-ibtn[data-tip]:focus-visible::after { opacity: 1 !important; visibility: visible !important; transform: translateY(0) !important; }
+body.educbt-portal .educbt-ibtn[data-tip]:hover::before, body.educbt-portal .educbt-ibtn[data-tip]:focus-visible::before { opacity: 1 !important; visibility: visible !important; }
+/* The tooltip must not be clipped by the table, the card or a row. */
+body.educbt-portal .educbt-papers-wrap, body.educbt-portal .educbt-papers, body.educbt-portal .educbt-papers tbody, body.educbt-portal .educbt-papers tr, body.educbt-portal .educbt-papers td { overflow: visible !important; }
+body.educbt-portal .educbt-card:has(.educbt-papers) { overflow: visible !important; }
+/* Touch screens have no hover: the label is shown for a moment while the button is pressed. */
+@media (hover: none) { body.educbt-portal .educbt-ibtn[data-tip]:active::after, body.educbt-portal .educbt-ibtn[data-tip]:active::before { opacity: 1 !important; visibility: visible !important; } }
+@media (max-width: 860px) { body.educbt-portal .educbt-ibtn[data-tip]::after { max-width: min(220px, calc(100vw - 24px)) !important; } }
+@media (prefers-reduced-motion: reduce) { body.educbt-portal .educbt-ibtn[data-tip]::after { transition: none !important; transform: none !important; } }
+
+/* Desktop: a slimmer table. */
+body.educbt-portal .educbt-papers th, body.educbt-portal .educbt-papers td { padding: 8px 10px !important; vertical-align: middle !important; }
+body.educbt-portal .educbt-papers th { font-size: 11.5px !important; }
+body.educbt-portal .educbt-papers td { font-size: 13px !important; line-height: 1.35 !important; }
+body.educbt-portal .educbt-papers .educbt-paper-actions { text-align: right !important; white-space: nowrap !important; }
+body.educbt-portal .educbt-papers .educbt-lifecycle { padding: 2px 9px !important; font-size: 11.5px !important; }
+
+/* Tablet and phone: a table marked .educbt-cards becomes a stack of cards. Nothing scrolls sideways and nothing is hidden.
+   Each cell carries data-label, shown as its caption; .educbt-card-title spans the top; .educbt-card-actions sits along the bottom. */
+@media (max-width: 860px) {
+    body.educbt-portal .educbt-papers-wrap { width: 100% !important; max-width: 100% !important; overflow: visible !important; }
+    body.educbt-portal .educbt-cards, body.educbt-portal .educbt-cards tbody, body.educbt-portal .educbt-cards tr, body.educbt-portal .educbt-cards td { display: block !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; }
+    body.educbt-portal .educbt-cards { border: 0 !important; border-radius: 0 !important; background: transparent !important; }
+    body.educbt-portal .educbt-cards thead { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; }
+    body.educbt-portal .educbt-cards tbody tr { border: 1px solid #dfe7e1 !important; border-radius: 12px !important; background: #fff !important; margin: 0 0 10px !important; padding: 10px 12px !important; box-shadow: 0 1px 2px rgba(20,83,45,.05) !important; }
+    body.educbt-portal .educbt-cards tbody tr:hover { background: #fff !important; }
+    /* The older table rule sets nowrap on every cell and its children; in a card, text must wrap. */
+    body.educbt-portal .educbt-cards td, body.educbt-portal .educbt-cards td * { white-space: normal !important; min-width: 0 !important; overflow-wrap: anywhere !important; }
+    body.educbt-portal .educbt-cards td .educbt-lifecycle, body.educbt-portal .educbt-cards td code, body.educbt-portal .educbt-cards td .educbt-pill { white-space: nowrap !important; overflow-wrap: normal !important; }
+    body.educbt-portal .educbt-cards td { border: 0 !important; padding: 5px 0 !important; display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 12px !important; text-align: right !important; }
+    body.educbt-portal .educbt-cards td::before { content: attr(data-label); flex: 0 0 38% !important; max-width: 38% !important; text-align: left !important; font-size: 11px !important; font-weight: 700 !important; letter-spacing: .04em !important; text-transform: uppercase !important; color: #6b776f !important; padding-top: 2px !important; }
+    body.educbt-portal .educbt-cards td > * { text-align: right !important; }
+    body.educbt-portal .educbt-cards td.educbt-card-title { display: block !important; text-align: left !important; padding: 0 0 6px !important; margin-bottom: 4px !important; border-bottom: 1px solid #eef2ef !important; }
+    body.educbt-portal .educbt-cards td.educbt-card-title::before { content: none !important; display: none !important; }
+    body.educbt-portal .educbt-cards td.educbt-card-title > * { text-align: left !important; }
+    body.educbt-portal .educbt-cards td.educbt-card-title strong { font-size: 15px !important; }
+    body.educbt-portal .educbt-cards td.educbt-card-actions { display: flex !important; flex-wrap: wrap !important; justify-content: flex-start !important; align-items: center !important; gap: 8px !important; margin-top: 6px !important; padding: 10px 0 0 !important; border-top: 1px solid #eef2ef !important; }
+    body.educbt-portal .educbt-cards td.educbt-card-actions::before { content: none !important; display: none !important; }
+    body.educbt-portal .educbt-cards td.educbt-card-actions > *, body.educbt-portal .educbt-cards td.educbt-card-actions form { text-align: left !important; }
+    body.educbt-portal .educbt-cards .educbt-actions { justify-content: flex-start !important; gap: 8px !important; }
+    body.educbt-portal .educbt-cards .educbt-ibtn { width: 40px !important; height: 40px !important; }
+    body.educbt-portal .educbt-cards .educbt-ibtn svg { width: 19px !important; height: 19px !important; }
+    body.educbt-portal .educbt-cards .educbt-btn, body.educbt-portal .educbt-cards .educbt-btn--sm { min-height: 40px !important; padding: 8px 16px !important; font-size: 13.5px !important; display: inline-flex !important; align-items: center !important; }
+}
+
 /* ---------- Lists (activity log) ---------- */
 body.educbt-portal .educbt-list { list-style: none !important; margin: 0 !important; padding: 0 !important; }
 body.educbt-portal .educbt-list--log li { display: flex !important; justify-content: space-between !important; padding: 10px 0 !important; border-bottom: 1px solid #e2e8e4 !important; font-size: 14px !important; }

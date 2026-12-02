@@ -22,6 +22,7 @@ $area      = $educbt['area'] ?? 'teacher';
 // Search & filters
 $search   = isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
 $subject  = isset( $_GET['subject'] ) ? absint( $_GET['subject'] ) : 0;
+$paper_f  = isset( $_GET['paper'] ) ? absint( $_GET['paper'] ) : 0;   // one exact paper, from the paper list's "View attempts"
 $status   = isset( $_GET['status'] ) ? sanitize_text_field( wp_unslash( $_GET['status'] ) ) : '';
 $class_f  = isset( $_GET['class'] ) ? absint( $_GET['class'] ) : 0;
 $session_f = isset( $_GET['session'] ) ? absint( $_GET['session'] ) : 0;
@@ -75,6 +76,11 @@ if ( $search !== '' ) {
 if ( $subject > 0 ) {
     $where[]  = 'p.subject_id = %d';
     $params[] = $subject;
+}
+
+if ( $paper_f > 0 ) {
+    $where[]  = 'p.id = %d';
+    $params[] = $paper_f;
 }
 
 if ( $status !== '' ) {

@@ -191,7 +191,7 @@ $pq_t = \EduCBTPro\Core\Schema::table( 'paper_questions' );
 
 $my_tests = (array) $wpdb->get_results(
     $wpdb->prepare(
-        "SELECT p.id, p.scheduled_at, p.status, p.question_count, s.name AS subject_name, c.display_name AS class_name,
+        "SELECT p.id, p.scheduled_at, p.closes_at, p.is_practice, p.status, p.question_count, s.name AS subject_name, c.display_name AS class_name,
                 (SELECT COUNT(*) FROM {$enrolments} e2 WHERE e2.class_id = p.class_id AND e2.status = 'active') AS class_size,
                 (SELECT COUNT(*) FROM {$pq_t} pq WHERE pq.paper_id = p.id) AS composed
          FROM {$papers} p
@@ -988,7 +988,13 @@ $educbt_body = static function () use (
                                 <td><span class="edu-pill edu-pill--class"><?php echo esc_html( (string) $t['class_name'] ); ?></span></td>
                                 <td style="font-size:12.5px; color:var(--ink-700)"><?php echo esc_html( wp_date( 'j M, g:ia', strtotime( (string) $t['scheduled_at'] . ' UTC' ) ) ); ?></td>
                                 <td><?php echo esc_html( (string) (int) $t['question_count'] ); ?></td>
-                                <td><span class="edu-pill edu-pill--<?php echo esc_attr( (string) $t['status'] ); ?>"><?php echo esc_html( ucfirst( (string) $t['status'] ) ); ?></span></td>
+                                <?php
+                                // The state of the test (Unpublished / Scheduled / Live / Closed), not the stored word, so a published test that has
+                                // not opened yet never says "Live" and a finished one never looks unpublished.
+                                $t_state = ( new \EduCBTPro\Services\PaperLifecycleService() )->state( $t );
+                                $t_word  = ( new \EduCBTPro\Services\PaperLifecycleService() )->indicator( $t_state )['label'];
+                                ?>
+                                <td><span class="edu-pill edu-pill--<?php echo esc_attr( $t_state === 'live' ? 'published' : $t_state ); ?>" data-lifecycle="<?php echo esc_attr( $t_state ); ?>"><?php echo esc_html( $t_word ); ?></span></td>
                                 <td style="text-align:right">
                                     <?php if ( (string) $t['status'] !== 'published' ) : ?>
                                         <?php if ( (int) $t['composed'] === 0 ) : ?>
@@ -1006,7 +1012,7 @@ $educbt_body = static function () use (
                                             <button type="submit" class="edu-btn edu-btn--lime">Publish</button>
                                         </form>
                                     <?php else : ?>
-                                        <span class="edu-pill edu-pill--published">Live</span>
+                                        <span class="edu-pill edu-pill--<?php echo esc_attr( $t_state === 'live' ? 'published' : $t_state ); ?>"><?php echo esc_html( $t_word ); ?></span>
                                     <?php endif; ?>
                                 </td>
                             </tr>
